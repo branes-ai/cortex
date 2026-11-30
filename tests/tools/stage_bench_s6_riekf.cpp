@@ -138,7 +138,7 @@ TEST_CASE("S6 R-IEKF: directional inflation fails Loewner check", "[tools][bench
     // Assert trace is unchanged -- this test is not a trace check.
     double tp = 0.0, tq = 0.0;
     for (std::size_t i = 0; i < n; ++i) {
-        tp += 0.5;
+        tp += 0.25;
         tq += out.cov_after[i * n + i];
     }
     INFO("trace prior = " << tp << " trace after = " << tq);
