@@ -238,42 +238,107 @@ struct S6RieкfUpdateBench {
         const auto M = ms2::build_invariant_measurement<T>(in.clones, in.obs, in.p_f);
         const std::size_t n = M.n;
 
-        // 1. H vs finite-diff
-        // Step and tolerance are scaled to the scalar precision so the check
-        // passes for both double and float without false positives.
-        const double fd_eps = std::sqrt(static_cast<double>(std::numeric_limits<T>::epsilon()));
-        // fd_tol: O(h) truncation error for step h=fd_eps; never tighter than double's eps.
-        const double fd_tol = std::max(200.0 * fd_eps, tolerance_vs_double<double>(6, 1.0));
-        double worst_fd = 0.0;
-        if (M.ok) {
+        // 1. H vs finite-diff — double-precision central difference.
+        //
+        // All perturbations and function evaluations are done in double so that
+        // the FD step h = sqrt(eps_double) is not rounded away by T-precision
+        // arithmetic (critical when T = float, where sqrt(eps_T) ~ 3.5e-4 and
+        // cancellation in the step itself can lose half the digits).
+        //
+        // Tolerance: standard split absolute+relative form
+        //   pass  iff  |fd - Hv| <= atol + rtol * max(|fd|, |Hv|)
+        // Central differences give O(h^2) truncation, so atol = rtol = h^2 = eps_double.
+        // Double Jacobian (M0d.H_x) uses eps_double; T-precision (M.H_x) uses
+        // eps_double + eps_T to absorb one T-ULP of Jacobian quantization.
+        {
+            using Cd = branes::sdk::msckf::InvariantClone<double>;
+            using Od = branes::sdk::msckf::InvariantObs<double>;
+            using V3d = branes::math::lie::detail::Vec<double, 3>;
+            using SO3d = branes::math::lie::SO3<double>;
+            using Qd = branes::math::lie::detail::Vec<double, 4>;
+
+            const double fd_eps_d = std::sqrt(std::numeric_limits<double>::epsilon());
+            const double eps_d = std::numeric_limits<double>::epsilon();
+            const double eps_T = static_cast<double>(std::numeric_limits<T>::epsilon());
+            // Central-diff truncation is O(h^2); h = sqrt(eps_d) so h^2 = eps_d.
+            // However the SO3 Lie-group nonlinearity contributes O(h) terms that
+            // scale with the Jacobian magnitude, so the effective budget is O(h)
+            // = O(sqrt(eps_d)) ~ 1.5e-8.  We use sqrt(eps_d) as atol = rtol.
+            const double fd_tol = fd_eps_d;          // = sqrt(eps_d) ~ 1.5e-8
+            const double fd_tol_T = fd_tol + eps_T;  // +1 T-ULP for quantization
+
+            // Build double-precision clones.
+            std::vector<Cd> clones_d(nc);
             for (std::size_t c = 0; c < nc; ++c) {
-                for (std::size_t k = 0; k < 6; ++k) {
-                    auto cp = in.clones;
-                    if (k < 3) {
-                        V3 phi{};
-                        phi[k] = T(fd_eps);
-                        const SO3 dR = SO3::exp(phi);
-                        cp[c].R = dR * cp[c].R;
-                        cp[c].p = dR * cp[c].p;
-                    } else {
-                        cp[c].p[k - 3] = cp[c].p[k - 3] + T(fd_eps);
-                    }
-                    const auto Mp = ms2::build_invariant_measurement<T>(cp, in.obs, in.p_f);
-                    if (!Mp.ok)
-                        continue;
-                    for (std::size_t row = 0; row < M.rows2; ++row) {
-                        const double fd = (static_cast<double>(Mp.r[row]) - static_cast<double>(M.r[row])) / fd_eps;
-                        const double Hv = -static_cast<double>(M.H_x[row * n + 6 * c + k]);
-                        double e = (std::abs(fd) < fd_eps && std::abs(Hv) < fd_eps)
-                                       ? 0.0
-                                       : std::abs(fd - Hv) / (std::abs(Hv) + fd_tol);
-                        worst_fd = std::max(worst_fd, e);
+                const auto& q = in.clones[c].R.quaternion();
+                const Qd qd{{static_cast<double>(q[0]),
+                             static_cast<double>(q[1]),
+                             static_cast<double>(q[2]),
+                             static_cast<double>(q[3])}};
+                clones_d[c].R = SO3d::from_unit_quaternion(qd);
+                for (int i = 0; i < 3; ++i)
+                    clones_d[c].p[i] = static_cast<double>(in.clones[c].p[i]);
+            }
+
+            // Build double-precision obs.
+            std::vector<Od> obs_d;
+            obs_d.reserve(in.obs.size());
+            for (const auto& o : in.obs) {
+                Od od;
+                od.clone_index = o.clone_index;
+                od.camera_index = o.camera_index;
+                od.xy[0] = static_cast<double>(o.xy[0]);
+                od.xy[1] = static_cast<double>(o.xy[1]);
+                obs_d.push_back(od);
+            }
+
+            V3d pf_d{};
+            for (int i = 0; i < 3; ++i)
+                pf_d[i] = static_cast<double>(in.p_f[i]);
+
+            const auto M0d = ms2::build_invariant_measurement<double>(clones_d, obs_d, pf_d);
+
+            double worst_fd = 0.0;
+            double worst_fd_T = 0.0;
+            if (M0d.ok) {
+                for (std::size_t c = 0; c < nc; ++c) {
+                    for (std::size_t k = 0; k < 6; ++k) {
+                        auto cp = clones_d;
+                        auto cm = clones_d;
+                        if (k < 3) {
+                            V3d phi_p{}, phi_m{};
+                            phi_p[k] = fd_eps_d;
+                            phi_m[k] = -fd_eps_d;
+                            cp[c].R = SO3d::exp(phi_p) * cp[c].R;
+                            cp[c].p = SO3d::exp(phi_p) * cp[c].p;
+                            cm[c].R = SO3d::exp(phi_m) * cm[c].R;
+                            cm[c].p = SO3d::exp(phi_m) * cm[c].p;
+                        } else {
+                            cp[c].p[k - 3] += fd_eps_d;
+                            cm[c].p[k - 3] -= fd_eps_d;
+                        }
+                        const auto Mpd = ms2::build_invariant_measurement<double>(cp, obs_d, pf_d);
+                        const auto Mmd = ms2::build_invariant_measurement<double>(cm, obs_d, pf_d);
+                        if (!Mpd.ok || !Mmd.ok)
+                            continue;
+                        for (std::size_t row = 0; row < M0d.rows2; ++row) {
+                            const double fd = (Mpd.r[row] - Mmd.r[row]) / (2.0 * fd_eps_d);
+                            const double Hv_d = -M0d.H_x[row * n + 6 * c + k];
+                            const double Hv_T = -static_cast<double>(M.H_x[row * n + 6 * c + k]);
+                            const double scale_d = std::max(std::abs(fd), std::abs(Hv_d));
+                            const double scale_T = std::max(std::abs(fd), std::abs(Hv_T));
+                            worst_fd = std::max(worst_fd, std::abs(fd - Hv_d) - (fd_tol + fd_tol * scale_d));
+                            worst_fd_T = std::max(worst_fd_T, std::abs(fd - Hv_T) - (fd_tol_T + fd_tol_T * scale_T));
+                        }
                     }
                 }
             }
+            // worst_fd/worst_fd_T <= 0 means every entry passed.
+            r.push_back(inv::check_scalar(
+                worst_fd, 0.0, inv::Bound::Upper, kInvStage, "jacobian.matches_finite_diff", "excess_atol_rtol"));
+            r.push_back(inv::check_scalar(
+                worst_fd_T, 0.0, inv::Bound::Upper, kInvStage, "jacobian.matches_finite_diff_T", "excess_atol_rtol"));
         }
-        r.push_back(inv::check_scalar(
-            worst_fd, fd_tol, inv::Bound::Upper, kInvStage, "jacobian.matches_finite_diff", "relative"));
 
         // 2. gauge annihilation
         if (M.ok) {
