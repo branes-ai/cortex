@@ -57,8 +57,12 @@ template <math::Scalar T>
 double max_abs_diff(const DynMat<T>& a, const DynMat<T>& b) {
     assert(a.rows == b.rows && a.cols == b.cols);
     double mx = 0.0;
-    for (std::size_t i = 0; i < a.rows * a.cols; ++i)
-        mx = std::max(mx, std::abs(static_cast<double>(a.d[i] - b.d[i])));
+    for (std::size_t i = 0; i < a.rows * a.cols; ++i) {
+        const double diff = std::abs(static_cast<double>(a.d[i] - b.d[i]));
+        if (!std::isfinite(diff))
+            return std::numeric_limits<double>::infinity();
+        mx = std::max(mx, diff);
+    }
     return mx;
 }
 
@@ -68,8 +72,12 @@ double symmetry_error(const DynMat<T>& P) {
     assert(P.rows == P.cols);
     double mx = 0.0;
     for (std::size_t r = 0; r < P.rows; ++r)
-        for (std::size_t c = r + 1; c < P.cols; ++c)
-            mx = std::max(mx, std::abs(static_cast<double>(P(r, c) - P(c, r))));
+        for (std::size_t c = r + 1; c < P.cols; ++c) {
+            const double sdiff = std::abs(static_cast<double>(P(r, c) - P(c, r)));
+            if (!std::isfinite(sdiff))
+                return std::numeric_limits<double>::infinity();
+            mx = std::max(mx, sdiff);
+        }
     return mx;
 }
 
