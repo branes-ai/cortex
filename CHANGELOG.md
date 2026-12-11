@@ -56,6 +56,19 @@ generates entries automatically from Conventional Commits on `main`.
   and Phase 3 (VIO). See [`docs/sessions/2026-05-24-phase-1-mvp-complete.md`](docs/sessions/2026-05-24-phase-1-mvp-complete.md).
 - **2026-05-22 — Phase 0 (foundation) complete.** Build system, CI, release
   flow, dev-environment scripts. See [`docs/arch/phase0-foundation/README.md`](docs/arch/phase0-foundation/README.md).
+## [0.86.0](https://github.com/branes-ai/cortex/compare/v0.85.0...v0.86.0) (2026-12-11)
+
+
+### Features
+
+* **bench:** s6 r-iekf invariant msckf_update stage bench ([#622](https://github.com/branes-ai/cortex/issues/622)) ([b8ff2bd](https://github.com/branes-ai/cortex/commit/b8ff2bd82f576f74d89670a93f42e8fe850b5bae))
+* **bench:** s9 r-iekf invariant marginalization stage bench ([#623](https://github.com/branes-ai/cortex/issues/623)) ([b73865a](https://github.com/branes-ai/cortex/commit/b73865acd580cd227f466d98640fc2f84ea0bf7d))
+
+
+### Bug Fixes
+
+* **sdk:** seed tilt and accelerometer bias jointly from the static init window ([#621](https://github.com/branes-ai/cortex/issues/621)) ([397b1e5](https://github.com/branes-ai/cortex/commit/397b1e5334efcc9950f2d9a9a0daab75d9281c56))
+
 ## [0.85.0](https://github.com/branes-ai/cortex/compare/v0.84.1...v0.85.0) (2026-11-10)
 
 
