@@ -149,3 +149,26 @@ TEST_CASE("S6 R-IEKF: Jacobian FD check tolerates large observation offsets", "[
     }
     REQUIRE(found);
 }
+
+TEST_CASE("S6 R-IEKF: known-answer fixture covariance trace strictly contracts", "[tools][bench][s6][riekf][strict]") {
+    // Strict-contraction check for the known_answer fixture only.
+    // The generic invariants() uses Bound::Report for the trace ratio so the
+    // float boundary test can accept a one-ULP increase. Here we verify that
+    // the known-answer fixture (exact observations, sigma=0.01) produces a
+    // posterior with strictly smaller trace than the prior.
+    const auto fixtures = B::builtin_fixtures();
+    const auto it = std::find_if(
+        fixtures.begin(), fixtures.end(), [](const auto& nf) { return nf.name == "known_answer_identity_clones"; });
+    REQUIRE(it != fixtures.end());
+    const auto in = B::decode_input<double>(it->fixture.input);
+    const auto out = B::run<double>(in, bn::kShipped);
+    REQUIRE(out.applied);
+    const std::size_t n = out.clones_after.size() * 6;
+    double tp = 0.0, tq = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        tp += 0.25;
+        tq += out.cov_after[i * n + i];
+    }
+    INFO("trace prior = " << tp << " trace after = " << tq);
+    REQUIRE(tq < tp);
+}
