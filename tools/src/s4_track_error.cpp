@@ -86,6 +86,8 @@ int main(int argc, char** argv) {
             meter.add(im.t_s, r.observations);
         }
         const auto s = meter.finish();
+        if (s.tracks == 0 && s.failed == 0)
+            throw std::runtime_error("no track could be scored: no images inside the ground truth?");
         std::printf(
             "tracks %zu failed %zu obs/track %.1f | track rms px: median %.2f p90 %.2f | rms>3px or failed %.1f%% | "
             "inlier rms %.2f px\n",

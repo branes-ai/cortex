@@ -150,9 +150,11 @@ struct CalibrationError {
 bool apply_override(CalibrationError& e, const std::string& key, double v) {
     if (key == "td_ms")
         e.td_ms = v;
-    else if (key == "focal_scale")
+    else if (key == "focal_scale") {
+        if (!(v > 0.0))
+            throw std::invalid_argument("--set focal_scale must be positive");
         e.focal_scale = v;
-    else
+    } else
         return false;
     return true;
 }
