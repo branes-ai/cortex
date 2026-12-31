@@ -281,4 +281,4 @@ system_invariants:
     text: 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences
     check: {file: scripts/euroc-baseline.sh}
     status: failing
-    note: "ATE median 1.25× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 1.05×); rotation RPE 1.38°"
+    note: "ATE median 1.22× OpenVINS mono, worst 2.3× (the MSCKF, which has S7, 0.88×); rotation RPE 1.33°"

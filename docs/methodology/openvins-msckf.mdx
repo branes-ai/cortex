@@ -192,7 +192,7 @@ on image (20 Hz):
 | innovations zero-mean and white | `tests/sdk/innovation_whiteness.cpp` “i.i.d. N(0,1) innovations read as zero-mean and white…” | unknown |
 | no information gained along global yaw and translation (the 4-D unobservable space) | `tests/tools/observability_ledger.cpp` “Observability ledger: on the synthetic world the leak is yaw…” | holds — the yaw leak (#480) is closed by first-estimates Jacobians (#606): V1_01 1.9e11 → 3.3e-10 rad⁻² |
 | told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | failing — median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.13× vs 0.27×; 0.09× vs 0.25×), passes 3 (0.815) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.05× OpenVINS mono, worst 1.5× (V1_02, V1_03); translation RPE 1.15×; rotation RPE 1.27° vs 1.07° |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 0.88× OpenVINS mono, worst 1.4× (MH_01); translation RPE 0.97×; rotation RPE 1.16° vs 1.07° |
 
 ## Gap report
 
@@ -212,4 +212,4 @@ What `pipeline_graph.py gaps` reports for this spec (15 items):
 - node 'online_calib': deviates from the paper: extrinsics only (VioConfig::estimate_extrinsics, off by default); no intrinsics; no time offset (#332)
 - system invariant 'nees': failing — the body-frame filter is over-confident on EuRoC (#212, #605)
 - system invariant 'consistency_gate': failing — median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.13× vs 0.27×; 0.09× vs 0.25×), passes 3 (0.815)
-- system invariant 'accuracy': failing — ATE median 1.05× OpenVINS mono, worst 1.5× (V1_02, V1_03); translation RPE 1.15×; rotation RPE 1.27° vs 1.07°
+- system invariant 'accuracy': failing — ATE median 0.88× OpenVINS mono, worst 1.4× (MH_01); translation RPE 0.97×; rotation RPE 1.16° vs 1.07°
