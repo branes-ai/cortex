@@ -153,6 +153,31 @@ TEST_CASE("KLT reports Lost on a plain ramp, where motion and brightness look th
     REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}})[0].status == cv::TrackStatus::Lost);
 }
 
+TEST_CASE("KLT reports Lost where motion and a gain look the same", "[cv][klt]") {
+    // Exponential along x, textured along y: a shift along x is exactly a gain,
+    // so the tracker cannot see it. With the same texture and a profile that is
+    // not exponential, it can.
+    const auto track = [](bool exponential) {
+        const auto draw = [&](double dx) {
+            cv::OwnedImage<float> img(120, 120);
+            for (int y = 0; y < 120; ++y)
+                for (int x = 0; x < 120; ++x) {
+                    const double u = 0.03 * (x - dx - 60.0);
+                    img(y, x) = static_cast<float>(60.0 * (exponential ? std::exp(u) : 1.0 + 0.5 * std::sin(10.0 * u)) *
+                                                   (1.0 + 0.5 * std::sin(0.4 * y)));
+                }
+            return img;
+        };
+        const auto a = draw(0.0), b = draw(1.0);
+        const cv::Pyramid<float> pa(a.view(), 1, 2.0), pb(b.view(), 1, 2.0);
+        return cv::track_klt_pyramidal(pa, pb, {{60, 60, 0}})[0];
+    };
+    REQUIRE(track(true).status == cv::TrackStatus::Lost);
+    const auto r = track(false);
+    REQUIRE(r.status == cv::TrackStatus::Tracked);
+    REQUIRE(std::abs(r.x - 61.0f) < 0.05f);
+}
+
 TEST_CASE("KLT with a clipped window reports Lost once the texture has left the image", "[cv][klt]") {
     // The template's only texture is in its right columns. The match is 8 px to
     // the right, where those columns are outside the image; more than half of

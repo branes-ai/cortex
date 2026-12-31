@@ -233,7 +233,8 @@ template <PixelType T>
             detail::sample_patch(tmpl, cx, cy, hw + 1, patch);  // one ring wider, for the gradients
             const std::size_t pw = static_cast<std::size_t>(2 * hw + 3);
             double hxx = 0, hxy = 0, hyy = 0;
-            double sgx = 0, sgy = 0;  // the gradient's sums
+            double sgx = 0, sgy = 0;                   // the gradient's sums
+            double sum = 0, sq = 0, tix = 0, tiy = 0;  // the intensity's, and with the gradient
             int idx = 0;
             for (int dy = -hw; dy <= hw; ++dy) {
                 for (int dx = -hw; dx <= hw; ++dx, ++idx) {
@@ -252,6 +253,10 @@ template <PixelType T>
                     tgy[idx] = iy;
                     sgx += ix;
                     sgy += iy;
+                    sum += tval[idx];
+                    sq += tval[idx] * tval[idx];
+                    tix += tval[idx] * ix;
+                    tiy += tval[idx] * iy;
                     hxx += ix * ix;
                     hxy += ix * iy;
                     hyy += iy * iy;
@@ -264,7 +269,19 @@ template <PixelType T>
             const double cxx = hxx - center * sgx * sgx, cxy = hxy - center * sgx * sgy, cyy = hyy - center * sgy * sgy;
             const double det = cxx * cyy - cxy * cxy;
             const double min_eig = detail::min_eigenvalue(cxx, cxy, cyy);
-            if (min_eig / used < params.min_eigenvalue || det <= 0.0) {
+            // Likewise for the gain: where the gradient is proportional to the
+            // intensity (an exponential profile), moving and scaling look the
+            // same. Lost if leaving the intensity's direction out of the gradients
+            // takes 99% of what holds the position.
+            bool gain_like = false;
+            const double spread = sq - center * sum * sum;
+            if (params.brightness_invariant && spread > 0.0) {
+                const double px = tix - center * sum * sgx, py = tiy - center * sum * sgy;
+                gain_like =
+                    detail::min_eigenvalue(cxx - px * px / spread, cxy - px * py / spread, cyy - py * py / spread) <
+                    0.01 * min_eig;
+            }
+            if (min_eig / used < params.min_eigenvalue || det <= 0.0 || gain_like) {
                 if (params.clip_window && l > 0)
                     continue;
                 status = TrackStatus::Lost;
