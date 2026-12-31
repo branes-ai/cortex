@@ -55,17 +55,17 @@ The numbers come from `scripts/euroc-baseline.json`, which
 
 | Sequence | cortex, whole run | cortex, window | OpenVINS mono | OpenVINS stereo | cortex ÷ OV mono |
 |---|---:|---:|---:|---:|---:|
-| MH_01_easy | 0.180 | 0.126 | 0.096 | 0.072 | 1.3× |
-| MH_02_easy | 0.172 | 0.134 | 0.168 | 0.117 | 0.8× |
-| MH_03_medium | 0.143 | 0.129 | 0.147 | 0.096 | 0.9× |
-| MH_04_difficult | 0.163 | 0.179 | 0.147 | 0.127 | 1.2× |
-| MH_05_difficult | 0.250 | 0.211 | 0.458 | 0.281 | 0.5× |
-| V1_01_easy | 0.062 | 0.062 | 0.069 | 0.063 | 0.9× |
-| V1_02_medium | 0.080 | 0.078 | 0.058 | 0.048 | 1.3× |
-| V1_03_difficult | 0.076 | 0.073 | 0.067 | 0.059 | 1.1× |
+| MH_01_easy | 0.133 | 0.097 | 0.096 | 0.072 | 1.0× |
+| MH_02_easy | 0.137 | 0.131 | 0.168 | 0.117 | 0.8× |
+| MH_03_medium | 0.146 | 0.134 | 0.147 | 0.096 | 0.9× |
+| MH_04_difficult | 0.142 | 0.142 | 0.147 | 0.127 | 1.0× |
+| MH_05_difficult | 0.346 | 0.340 | 0.458 | 0.281 | 0.7× |
+| V1_01_easy | 0.060 | 0.061 | 0.069 | 0.063 | 0.9× |
+| V1_02_medium | 0.072 | 0.071 | 0.058 | 0.048 | 1.2× |
+| V1_03_difficult | 0.070 | 0.069 | 0.067 | 0.059 | 1.0× |
 | V2_01_easy | 0.064 | 0.065 | 0.127 | 0.060 | 0.5× |
-| V2_02_medium | 0.070 | 0.070 | 0.073 | 0.044 | 1.0× |
-| V2_03_difficult | 0.120 | 0.120 | 0.181 | 0.087 | 0.7× |
+| V2_02_medium | 0.065 | 0.065 | 0.073 | 0.044 | 0.9× |
+| V2_03_difficult | 0.130 | 0.130 | 0.181 | 0.087 | 0.7× |
 
 The ratio compares cortex's window with OpenVINS mono; both are monocular.
 
@@ -75,30 +75,29 @@ Over the window:
 
 | Sequence | cortex | OpenVINS mono | OpenVINS stereo |
 |---|---:|---:|---:|
-| MH_01_easy | 0.162 m / 1.33° | 0.137 m / 1.55° | 0.141 m / 1.67° |
-| MH_02_easy | 0.156 m / 0.97° | 0.173 m / 1.07° | 0.132 m / 0.86° |
-| MH_03_medium | 0.167 m / 1.00° | 0.178 m / 0.61° | 0.159 m / 0.62° |
-| MH_04_difficult | 0.265 m / 0.56° | 0.206 m / 0.83° | 0.213 m / 0.50° |
-| MH_05_difficult | 0.324 m / 0.87° | 0.506 m / 1.06° | 0.300 m / 0.85° |
-| V1_01_easy | 0.259 m / 2.93° | 0.262 m / 2.84° | 0.229 m / 2.83° |
-| V1_02_medium | 0.124 m / 0.66° | 0.110 m / 0.57° | 0.106 m / 0.73° |
-| V1_03_difficult | 0.139 m / 1.47° | 0.125 m / 1.24° | 0.125 m / 1.02° |
-| V2_01_easy | 0.106 m / 2.50° | 0.220 m / 1.06° | 0.102 m / 0.89° |
-| V2_02_medium | 0.093 m / 1.31° | 0.090 m / 1.55° | 0.061 m / 1.27° |
-| V2_03_difficult | 0.148 m / 1.35° | 0.201 m / 1.56° | 0.108 m / 1.38° |
+| MH_01_easy | 0.153 m / 1.37° | 0.137 m / 1.55° | 0.141 m / 1.67° |
+| MH_02_easy | 0.157 m / 0.79° | 0.173 m / 1.07° | 0.132 m / 0.86° |
+| MH_03_medium | 0.196 m / 0.98° | 0.178 m / 0.61° | 0.159 m / 0.62° |
+| MH_04_difficult | 0.223 m / 0.57° | 0.206 m / 0.83° | 0.213 m / 0.50° |
+| MH_05_difficult | 0.406 m / 0.69° | 0.506 m / 1.06° | 0.300 m / 0.85° |
+| V1_01_easy | 0.252 m / 2.95° | 0.262 m / 2.84° | 0.229 m / 2.83° |
+| V1_02_medium | 0.121 m / 0.60° | 0.110 m / 0.57° | 0.106 m / 0.73° |
+| V1_03_difficult | 0.135 m / 1.30° | 0.125 m / 1.24° | 0.125 m / 1.02° |
+| V2_01_easy | 0.104 m / 2.44° | 0.220 m / 1.06° | 0.102 m / 0.89° |
+| V2_02_medium | 0.091 m / 1.29° | 0.090 m / 1.55° | 0.061 m / 1.27° |
+| V2_03_difficult | 0.161 m / 1.11° | 0.201 m / 1.56° | 0.108 m / 1.38° |
 
 ## What the baseline says
 
 - **The median is at OpenVINS mono's level:** 0.90× in 4-DoF ATE (it was 2.6×),
-  and 0.86× to 0.95× over 10, 11 and 14 clones, which is its noise. The worst
-  sequences are V1_02 at 1.3× (1.4× and 1.3× at 10 and 14 clones) and MH_01 at 1.3×
-  (1.2× and 1.7×), then MH_04 at 1.2×.
+  and 0.90× to 0.99× over 10, 11 and 14 clones, which is its noise. The worst
+  sequence is V1_02 at 1.2× (1.2× and 1.1× at 10 and 14 clones; at 14 it is MH_02, 1.3×).
 - **MH_02 turns too much before the window starts.** Over the whole run its rotation
-  RPE is 2.8° (1.1° before the KLT allowed for brightness; 1.0° and 2.3° at 10 and 14
+  RPE is 3.9° (1.1° before the KLT allowed for brightness; 1.1° and 1.7° at 10 and 14
   clones). It starts in motion, so the dynamic alignment seeds it.
-- **Relative motion is level in translation, slightly behind in rotation.** The
-  translation RPE is 0.99× OpenVINS mono's at the median, and the median rotation RPE
-  is 1.31° against 1.07°.
+- **Relative motion is level, too.** The
+  translation RPE is 1.02× OpenVINS mono's at the median, and the median rotation RPE
+  is 1.11° against 1.07°.
 - [Closing the Gap to OpenVINS](openvins-parity.mdx) says what changed, stage by
   stage. The findings below come from the versions before it and explain how the
   earlier fixes were found; their numbers are the ones of their time.
@@ -626,8 +625,8 @@ Per sequence, window 4-DoF ATE (m) and window rotation RPE (°):
 ### With the new front end
 
 The R-IEKF gets the front end, `R` of 1 px and the lens weighting, but not S7. It
-scores 1.33× OpenVINS mono at the median (2.45× before; worst 2.0×, MH_01) with a
-rotation RPE of 1.12°. Before the KLT allowed for brightness it was at 1.25×, the
+scores 1.36× OpenVINS mono at the median (2.45× before; worst 2.1×, MH_01) with a
+rotation RPE of 1.18°. Before the KLT allowed for brightness it was at 1.25×, the
 MSCKF without S7 at 1.29× and the MSCKF with it at 1.05×: S7 accounts for the
 difference between the two backends, and the R-IEKF gains nothing from the brightness fix.
 
