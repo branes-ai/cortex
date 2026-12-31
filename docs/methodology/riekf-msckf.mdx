@@ -167,7 +167,7 @@ on image (20 Hz):
 | innovations zero-mean and white | `sdk/include/branes/sdk/msckf/invariant_vio_backend.hpp` `innovation_whiteness` | unknown — reported since #608 |
 | no information gained along global yaw and translation (the 4-D unobservable space) | `tests/sdk/msckf_invariant_backend.cpp` “invariant backend: the marginalized joint update annihilates the 4-DoF gauge…” | holds |
 | told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | failing — median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.34× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.828; MH_03 falls to 0.04–0.21) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.22× OpenVINS mono, worst 2.3× (the MSCKF, which has S7, 0.88×); rotation RPE 1.33° |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.33× OpenVINS mono, worst 2.0× (the MSCKF, which has S7, 0.90×); rotation RPE 1.12° |
 
 ## Changes from the base
 
@@ -202,4 +202,4 @@ What `pipeline_graph.py gaps` reports for this spec (17 items):
 - node 'online_calib' (S10): not implemented
 - system invariant 'nis': failing — real KLT tracks: normalized NIS 0.1–0.5, under-confident (6.8–15.4 on the fast sequences before the front end's gates)
 - system invariant 'consistency_gate': failing — median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.34× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.828; MH_03 falls to 0.04–0.21)
-- system invariant 'accuracy': failing — ATE median 1.22× OpenVINS mono, worst 2.3× (the MSCKF, which has S7, 0.88×); rotation RPE 1.33°
+- system invariant 'accuracy': failing — ATE median 1.33× OpenVINS mono, worst 2.0× (the MSCKF, which has S7, 0.90×); rotation RPE 1.12°

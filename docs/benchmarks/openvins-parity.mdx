@@ -14,15 +14,15 @@ stage of the pipeline and says where that came from.
 
 | Median over the 11 sequences | Before | Now | OpenVINS mono |
 |---|---:|---:|---:|
-| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.88×** | 1 |
-| Worst sequence, same ratio | 4.4× | **1.4×** | 1 |
-| Translation RPE ÷ OpenVINS mono | — | 0.97× | 1 |
-| Rotation RPE | 1.57° | 1.16° | 1.07° |
+| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.90×** | 1 |
+| Worst sequence, same ratio | 4.4× | **1.3×** | 1 |
+| Translation RPE ÷ OpenVINS mono | — | 0.99× | 1 |
+| Rotation RPE | 1.57° | 1.31° | 1.07° |
 
 What each part is worth, measured by taking it out. This table was measured at
 a0e08f5, before review tightened the S8 image test and a KLT border case; that moved
 one sequence (MH_02, 0.8× to 1.1×) and with it the median, from 0.91× to 1.05×, and
-before the KLT allowed for brightness, which took it to 0.88×:
+before the KLT allowed for brightness, which took it to 0.90×:
 
 | Taken out | Median ATE ratio | Worst sequence |
 |---|---:|---:|
@@ -41,12 +41,12 @@ because the filter is measurably inconsistent without it
 ([below](#s0s6-the-noise-goes-through-the-lens)).
 
 <Aside type="caution" title="What this result is and is not">
-  - The median ATE is at parity within the noise of the measurement. Not every sequence is: MH_04 stays at 1.2×, and MH_01 is at 1.4× (0.9× at 10 and 14
+  - The median ATE is at parity within the noise of the measurement. Not every sequence is: V1_02 is at 1.3×, MH_04 at 1.2×, and MH_01 at 1.3× (1.2× and 1.7× at 10 and 14
     clones). Rotation is slightly behind, see the table.
   - These settings were chosen on the same 11 sequences they are scored on. No
     held-out dataset has been run.
   - Changes that should not matter move the median by about ±0.1×: 10, 11 and 14
-    clones give 0.95×, 0.88× and 0.87× (at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
+    clones give 0.95×, 0.90× and 0.86× (at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
     0.91×, 0.80×, 1.03× and 1.04×). On MH_02, S8 holding 184 frames instead of 185
     is enough to go from 0.8× to 1.1×. A smaller difference says nothing.
   - OpenVINS's own numbers are the recorded aggregates of the unmodified binary.
@@ -162,17 +162,28 @@ forward-backward check, which ends the track.
 | ATE ÷ OpenVINS mono | V1_02 | V1_03 | Median of 11 | Worst |
 |---|---:|---:|---:|---:|
 | before | 1.48× | 1.53× | 1.05× | 1.5× |
-| after | **1.08×** | **1.05×** | **0.88×** | 1.4× |
-| after, 10 / 14 clones | 1.1× / 1.1× | 1.1× / 1.1× | 0.95× / 0.87× | 1.2× / 1.2× |
+| after | 1.34× | **1.10×** | **0.90×** | 1.3× |
+| after, 10 / 14 clones | 1.4× / 1.3× | 1.0× / 1.1× | 0.95× / 0.86× | 1.4× / 1.7× |
+| after, with the gain from the contrast ratio (not kept) | 1.09× | 1.05× | 0.88× | 1.4× |
 
-It costs 3–8% per frame at the median, and 5–6 ms on the slowest frames (p99 37–39 → 42–45 ms
-with gcc, budget 75 ms). Two things did not help and are not in: aligning every
+**The gain has to be solved for together with the motion.** A first version took it from
+the ratio of the two windows' contrasts. That ratio also changes when the window moves: on
+a 5 × 5 test window it cancelled the first step, and the tracker stopped 0.5 px short and
+called it tracked. That version scored V1_02 better at 10, 11 and 14 clones. Against the
+ground truth the tracks of the two are equally good on all 11 sequences (inliers within
+0.01 px, outliers within 0.3 points), so the difference is the filter's sensitivity to
+small changes in its tracks, and the solve that is correct on the test window is kept.
+V1_02 therefore stays open.
+
+It costs about 3% per frame (median 34.8 → 35.9 ms, p99 37 → 38 ms with gcc, budget
+75 ms). Two things did not help and are not in: aligning every
 track again to the patch it was first seen as (1.43× and 1.69×), and equalizing the
 histogram, a global cure for a local change.
 
 **Test.** `tests/cv/klt_tracker.cpp`: a frame 20% brighter with an offset moves no
-feature by 0.05 px (more than 0.5 px with the old solve), and a plain ramp, where moving
-and brightening look the same, is reported lost.
+feature by 0.05 px (more than 0.5 px with the old solve), the half-pixel motion of the
+5 × 5 window is recovered, and a plain ramp and an exponential one, where moving and
+brightening look the same, are reported lost.
 
 ## S6: an R that described the outliers
 
@@ -372,9 +383,11 @@ five on the fast sequences. The missing states stay open as <Issue id={332} />.
 
 ## What is still open
 
+- V1_02, at 1.3× to 1.4×. Its tracks are now as good as on the other sequences; what the
+  filter makes of them is not explained.
 - The dynamic alignment of a moving start ([S1](#s1-one-failure-left)). On MH_02 the
-  whole-run rotation RPE is 3.0°, almost all of it before the compared window.
-- S7 for the R-IEKF, which is at 1.22× without it.
+  whole-run rotation RPE is 2.8°, almost all of it before the compared window.
+- S7 for the R-IEKF, which is at 1.33× without it.
 - Yaw σ on the gate's MH_03 draws falls to 0.07–0.38 of its start in the MSCKF and 0.04–0.21 in the
   R-IEKF. The cause is not known.
 - A dataset that none of this was tuned on.
