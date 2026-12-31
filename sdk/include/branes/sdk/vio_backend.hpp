@@ -50,7 +50,7 @@ struct VioConfig {
     double accel_bias_prior_sigma = 0.2;
     /// Visual measurement σ in normalized image coordinates — the MSCKF camera
     /// update's R. The default is 1 px at EuRoC's focal length (458 px); the
-    /// front end's inliers measure 0.4–0.9 px against ground truth. The 4.6 px
+    /// front end's inliers measure 0.3–0.8 px against ground truth. The 4.6 px
     /// used before (0.01) hid the KLT's outliers and cost most of the accuracy.
     /// A camera with another focal length needs 1/f here.
     double camera_noise_normalized = 2.18e-3;

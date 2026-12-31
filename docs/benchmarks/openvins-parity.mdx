@@ -74,7 +74,7 @@ because the filter is measurably inconsistent without it
 
 ## Why the defects hid each other
 
-`R` was 4.6 px while a correctly tracked feature is off by 0.4–0.9 px. That
+`R` was 4.6 px while a correctly tracked feature is off by 0.3–0.8 px. That
 looks like bad tuning. It was a workaround: the front end passed on up to half its
 tracks as outliers, and the filter gained false certainty about yaw. A wide `R`
 kept both from wrecking it.
@@ -102,15 +102,15 @@ had concluded that "the estimator owns the gap".
 **How it was found.** `s4_track_error` runs the shipped front end on the images
 and triangulates each track from the *ground-truth* poses, with no filter. The
 reprojection residual is then the track's own error. Share of tracks more than
-3 px off:
+3 px off, or too inconsistent to triangulate:
 
 | Sequence | Before | After |
 |---|---:|---:|
-| V1_03 | 49.6% | 4.5% |
-| V2_02 | 34.4% | 1.1% |
-| V1_01 | 15.1% | 2.3% |
-| MH_04 | 14.6% | 3.7% |
-| MH_01 | 11.6% | 6.0% |
+| V1_03 | 48.5% | 4.2% |
+| V2_02 | 33.1% | 0.9% |
+| V1_01 | 14.2% | 1.8% |
+| MH_04 | 13.7% | 3.6% |
+| MH_01 | 11.0% | 5.9% |
 
 **Why.** Three things were missing: a forward-backward check, an epipolar
 RANSAC, and pyramid levels for fast motion (three levels of a 752-pixel image
@@ -133,7 +133,7 @@ reads back a known noise within 5% and a known outlier share within 2 points).
 
 **What.** `camera_noise_normalized` was 0.01, which is 4.6 px on cam0.
 
-**How it was found.** The same tool measures the inliers: 0.4–0.9 px.
+**How it was found.** The same tool measures the inliers: 0.3–0.8 px.
 
 **Fix.** 2.18e-3, one pixel at EuRoC's focal length. A camera with another focal
 length needs 1/f. An earlier version of the fixes gave 1.00× at 0.7 px, 0.90× at
@@ -277,13 +277,15 @@ noise of 1 px alone gives 1.7 px. And without S8 nothing holds a single camera's
 velocity at rest: features that do not move could be infinitely far away.
 
 **Fix.** Noise displaces a feature as much over one frame as over five, motion adds
-up, so the one-frame median is subtracted in quadrature: the smallest one in the
-window, or the first moving frame after a rest would count as noise
+up, so the one-frame median is subtracted in quadrature. It is taken about the
+displacement all features share, since that is motion: otherwise a move that has just
+begun, or that reverses every frame, would count as noise
 ([S8](../pipeline/stages/s8-zero-velocity.mdx#the-noise-hid-the-rest)).
 
 **Test.** `tests/sdk/rest_observability.cpp`: ten seconds at rest with 1 px of noise
 end at 0.004 m/s instead of 0.72 m/s, and a slow motion of 0.6 px per frame is not
-taken for a rest. `tests/sdk/zero_velocity.cpp`: 2 px in the last frame alone is not either.
+taken for a rest. `tests/sdk/zero_velocity.cpp`: 2 px in the last frame alone is not either, nor is a
+2 px shake that reverses every frame.
 
 ## S1: one failure left
 

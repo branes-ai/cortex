@@ -55,7 +55,7 @@ struct FrontendParams {
     /// S4 forward-backward gate: re-track each survivor back to the previous frame
     /// and drop it if the round-trip error exceeds this (px). Rejects tracks that
     /// drifted to a confidently-wrong location before they reach the backend.
-    /// Costs a second KLT pass. Without it and the epipolar check, 12–50% of the
+    /// Costs a second KLT pass. Without it and the epipolar check, 10–52% of the
     /// tracks on EuRoC are more than 3 px off ground truth; with both, 1–6%.
     /// 0 disables it.
     double fb_max_residual = 1.0;

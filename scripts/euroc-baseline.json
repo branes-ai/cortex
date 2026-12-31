@@ -1,7 +1,7 @@
 {
  "_about": "EuRoC MAV baseline (docs/benchmarks/euroc-baseline.mdx). Aggregate metrics only, scored by tools/traj_eval: ATE in m (4-DoF and SE3 alignment), RPE as the mean over 8/16/24/32/40 m segments (m, deg), start_s and coverage_s in s after the first ground-truth stamp. scripts/euroc-baseline.sh reruns cortex and compares against cortex.run.",
  "cortex": {
-  "commit": "0c44ae3",
+  "commit": "6c46e7e",
   "binary": "tools/vio_pipeline --source euroc (MSCKF, double stages, full covariance)",
   "date": "2026-12-30"
  },
@@ -297,18 +297,18 @@
    "compare_from_s": 3.955,
    "cortex": {
     "run": {
-     "ate_4dof": 0.0861,
-     "ate_se3": 0.0856,
-     "rpe_trans_m": 0.1303,
-     "rpe_rot_deg": 0.9965,
+     "ate_4dof": 0.0862,
+     "ate_se3": 0.0857,
+     "rpe_trans_m": 0.1342,
+     "rpe_rot_deg": 0.9466,
      "start_s": 0.005,
      "coverage_s": 83.5
     },
     "window": {
-     "ate_4dof": 0.0861,
-     "ate_se3": 0.0854,
-     "rpe_trans_m": 0.135,
-     "rpe_rot_deg": 0.992,
+     "ate_4dof": 0.0864,
+     "ate_se3": 0.0856,
+     "rpe_trans_m": 0.1371,
+     "rpe_rot_deg": 0.9522,
      "start_s": 4.005,
      "coverage_s": 79.5
     }
