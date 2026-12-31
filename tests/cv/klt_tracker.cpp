@@ -130,11 +130,13 @@ TEST_CASE("KLT does not take a change of brightness for motion", "[cv][klt]") {
         prm.brightness_invariant = invariant;
         double e = 0.0;
         const auto r = cv::track_klt_pyramidal(pa, pb, pts, prm);
-        for (std::size_t i = 0; i < pts.size(); ++i)
-            e = std::max(e,
-                         r[i].status == cv::TrackStatus::Tracked
-                             ? std::hypot(r[i].x - pts[i].x - dx, r[i].y - pts[i].y - dy)
-                             : 1e3);
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            const double err = r[i].status == cv::TrackStatus::Tracked
+                                   ? std::hypot(r[i].x - pts[i].x - dx, r[i].y - pts[i].y - dy)
+                                   : 1e3;
+            REQUIRE(std::isfinite(err));  // std::max would drop a NaN
+            e = std::max(e, err);
+        }
         return e;
     };
     for (const auto& [dx, dy] : {std::pair{0.0, 0.0}, std::pair{1.7, -1.1}}) {
