@@ -67,6 +67,7 @@ cortex test case that implements it (Catch2 case names, under `tests/`).
 | B21 | S2/S3/S6: first estimates | Φ carries the unobservable basis across an update, and the projected H annihilates it | `msckf_fej.cpp` | locked |
 | B22 | S7: landmarks count information once | Initializing a landmark and dropping it leaves what the MSCKF update of its track leaves (1e-9); a slipped landmark is dropped; yaw σ is kept on matched noise | `msckf_slam_features.cpp`; `calibration_probe.cpp` | locked |
 | B23 | S8: a rest is recognized through track noise | At 1 px of noise the detector fires at rest and not at 0.6 px per frame; the speed stays under 0.02 m/s | `rest_observability.cpp` | locked |
+| B24 | S4: brightness is not motion | A gain of 1.2 and an offset of 12 between frames move no feature by 0.05 px (over 0.5 px without the correction); a half-pixel motion is not taken for a gain; a plain or exponential ramp is lost | `klt_tracker.cpp` | locked |
 
 ## C. The assembled filter
 

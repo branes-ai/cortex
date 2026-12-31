@@ -14,8 +14,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -107,6 +110,154 @@ TEST_CASE("KLT with a clipped window follows a point through the border band", "
             REQUIRE(std::abs((tracked[i].y - pts[i].y) - dy) < 0.3);
         }
     }
+}
+
+TEST_CASE("KLT does not take a change of brightness for motion", "[cv][klt]") {
+    // Nothing moves, or everything by (1.7, -1.1); the second frame is 20%
+    // brighter with an offset of 12, as after a change of exposure.
+    constexpr int W = 240, H = 200;
+    const auto worst = [](double dx, double dy, bool invariant) {
+        const auto a = render(W, H, 0.0, 0.0);
+        auto b = render(W, H, dx, dy);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                b(y, x) = 1.2f * b(y, x) + 12.0f;
+        const cv::Pyramid<float> pa(a.view(), 3, 2.0);
+        const cv::Pyramid<float> pb(b.view(), 3, 2.0);
+        const std::vector<cv::KeyPoint> pts = {{60, 60, 0}, {100, 80, 0}, {150, 120, 0}, {90, 150, 0}, {180, 90, 0}};
+        cv::KltParams prm{};
+        prm.window_half = 7;
+        prm.brightness_invariant = invariant;
+        double e = 0.0;
+        const auto r = cv::track_klt_pyramidal(pa, pb, pts, prm);
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            const double err = r[i].status == cv::TrackStatus::Tracked
+                                   ? std::hypot(r[i].x - pts[i].x - dx, r[i].y - pts[i].y - dy)
+                                   : 1e3;
+            REQUIRE(std::isfinite(err));  // std::max would drop a NaN
+            e = std::max(e, err);
+        }
+        return e;
+    };
+    for (const auto& [dx, dy] : {std::pair{0.0, 0.0}, std::pair{1.7, -1.1}}) {
+        const double with = worst(dx, dy, true), without = worst(dx, dy, false);
+        INFO("motion " << dx << ", " << dy << ": error " << with << " px, without " << without << " px");
+        CHECK(with < 0.05);
+        CHECK(without > 0.5);
+    }
+}
+
+TEST_CASE("KLT reports Lost on a plain ramp, where motion and brightness look the same", "[cv][klt]") {
+    cv::OwnedImage<float> ramp(120, 120);
+    for (int y = 0; y < 120; ++y)
+        for (int x = 0; x < 120; ++x)
+            ramp(y, x) = static_cast<float>(x + 0.5 * y);
+    const cv::Pyramid<float> p(ramp.view(), 1, 2.0);
+    REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}})[0].status == cv::TrackStatus::Lost);
+}
+
+TEST_CASE("KLT's gain does not take up a motion", "[cv][klt]") {
+    // The template moved by half a pixel, and an offset of 0.25. The two frames'
+    // contrasts differ over the window, so a gain fitted from their ratio
+    // cancels nearly all of the first step and the tracker stops at 0.01 px.
+    cv::OwnedImage<std::uint8_t> a(9, 9), b(9, 9);
+    for (int y = 0; y < 9; ++y)
+        for (int x = 0; x < 9; ++x) {
+            const int u = x - 4, v = y - 4;
+            a(y, x) = static_cast<std::uint8_t>(100 + 13 * u + u * u + v * v);
+            b(y, x) = static_cast<std::uint8_t>(94 + 12 * u + u * u + v * v);
+        }
+    const cv::Pyramid<std::uint8_t> pa(a.view(), 1, 2.0), pb(b.view(), 1, 2.0);
+    cv::KltParams prm{};
+    prm.window_half = 2;
+    const auto r = cv::track_klt_pyramidal(pa, pb, {{4, 4, 0}}, prm)[0];
+    INFO("tracked to " << r.x << ", " << r.y);
+    REQUIRE(r.status == cv::TrackStatus::Tracked);
+    REQUIRE(std::abs(r.x - 4.5f) < 0.05f);
+    REQUIRE(std::abs(r.y - 4.0f) < 0.05f);
+}
+
+TEST_CASE("KLT reports Lost where motion and an offset look the same", "[cv][klt]") {
+    // A constant slope along x and texture along y: H is well conditioned, but a
+    // shift along x only adds a constant. Without the offset the point tracks.
+    // The window's mean is zero, so that the gain alone does not reject it.
+    cv::OwnedImage<float> img(120, 120);
+    for (int y = 0; y < 120; ++y)
+        for (int x = 0; x < 120; ++x)
+            img(y, x) = static_cast<float>((x - 60) + 20.0 * std::sin(0.4 * (y - 60)));
+    const cv::Pyramid<float> p(img.view(), 1, 2.0);
+    cv::KltParams prm{};
+    REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}}, prm)[0].status == cv::TrackStatus::Lost);
+    prm.brightness_invariant = false;
+    REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}}, prm)[0].status == cv::TrackStatus::Tracked);
+}
+
+TEST_CASE("KLT follows a motion through a large gain", "[cv][klt]") {
+    // Half a pixel, at the same brightness and at four times the contrast. A
+    // limit of 2 on the gain doubled each step, and the point went back and forth.
+    for (const int gain : {1, 4}) {
+        cv::OwnedImage<float> a(9, 9), b(9, 9);
+        for (int y = 0; y < 9; ++y)
+            for (int x = 0; x < 9; ++x) {
+                const float u = static_cast<float>(x - 4), v = static_cast<float>(y - 4);
+                a(y, x) = u * u + v * v;
+                b(y, x) = static_cast<float>(gain) * (u * u - u + v * v + 0.25f);
+            }
+        const cv::Pyramid<float> pa(a.view(), 1, 2.0), pb(b.view(), 1, 2.0);
+        cv::KltParams prm{};
+        prm.window_half = 2;
+        const auto r = cv::track_klt_pyramidal(pa, pb, {{4, 4, 0}}, prm)[0];
+        INFO("gain " << gain << ": tracked to " << r.x << ", " << r.y);
+        REQUIRE(r.status == cv::TrackStatus::Tracked);
+        REQUIRE(std::abs(r.x - 4.5f) < 0.1f);
+        REQUIRE(std::abs(r.y - 4.0f) < 0.1f);
+    }
+}
+
+TEST_CASE("KLT's texture threshold is on what the gain leaves", "[cv][klt]") {
+    // Per pixel the window holds 40 without a gain and 5.4 with one.
+    cv::OwnedImage<std::uint8_t> a(13, 13);
+    for (int y = 0; y < 13; ++y)
+        for (int x = 0; x < 13; ++x) {
+            const int u = x - 6, v = y - 6;
+            a(y, x) = static_cast<std::uint8_t>(100 + 10 * u + u * u + v * v);
+        }
+    const cv::Pyramid<std::uint8_t> pa(a.view(), 1, 2.0);
+    const auto status = [&](double threshold, bool invariant) {
+        cv::KltParams prm{};
+        prm.window_half = 5;
+        prm.min_eigenvalue = threshold;
+        prm.brightness_invariant = invariant;
+        return cv::track_klt_pyramidal(pa, pa, {{6, 6, 0}}, prm)[0].status;
+    };
+    REQUIRE(status(10.0, true) == cv::TrackStatus::Lost);
+    REQUIRE(status(5.0, true) == cv::TrackStatus::Tracked);
+    REQUIRE(status(10.0, false) == cv::TrackStatus::Tracked);
+}
+
+TEST_CASE("KLT reports Lost where motion and a gain look the same", "[cv][klt]") {
+    // Exponential along x, textured along y: a shift along x is exactly a gain,
+    // so the tracker cannot see it. With the same texture and a profile that is
+    // not exponential, it can.
+    const auto track = [](bool exponential) {
+        const auto draw = [&](double dx) {
+            cv::OwnedImage<float> img(120, 120);
+            for (int y = 0; y < 120; ++y)
+                for (int x = 0; x < 120; ++x) {
+                    const double u = 0.03 * (x - dx - 60.0);
+                    img(y, x) = static_cast<float>(60.0 * (exponential ? std::exp(u) : 1.0 + 0.5 * std::sin(10.0 * u)) *
+                                                   (1.0 + 0.5 * std::sin(0.4 * y)));
+                }
+            return img;
+        };
+        const auto a = draw(0.0), b = draw(1.0);
+        const cv::Pyramid<float> pa(a.view(), 1, 2.0), pb(b.view(), 1, 2.0);
+        return cv::track_klt_pyramidal(pa, pb, {{60, 60, 0}})[0];
+    };
+    REQUIRE(track(true).status == cv::TrackStatus::Lost);
+    const auto r = track(false);
+    REQUIRE(r.status == cv::TrackStatus::Tracked);
+    REQUIRE(std::abs(r.x - 61.0f) < 0.05f);
 }
 
 TEST_CASE("KLT with a clipped window reports Lost once the texture has left the image", "[cv][klt]") {

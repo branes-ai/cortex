@@ -47,6 +47,15 @@ struct KltParams {
     /// the window inside, or without texture, is skipped; only the finest level
     /// decides OutOfBounds and Lost.
     bool clip_window = true;
+    /// Let the window's brightness change between the frames, by a gain and an
+    /// offset of its own (Jin, Favaro & Soatto, ICCV 2001; Baker, Gross &
+    /// Matthews, "Lucas-Kanade 20 Years On: Part 3", 2003). Without it a change
+    /// of exposure or shading reads as motion: the solve moves the window along
+    /// the gradient until the intensities match, and the error adds up along the
+    /// track. `min_eigenvalue` then applies to what is left of H once the offset
+    /// and the gain are fitted out, which is less than H itself, and at least 1%
+    /// of H without the offset has to be left.
+    bool brightness_invariant = true;
 };
 
 namespace detail {
@@ -226,6 +235,8 @@ template <PixelType T>
             detail::sample_patch(tmpl, cx, cy, hw + 1, patch);  // one ring wider, for the gradients
             const std::size_t pw = static_cast<std::size_t>(2 * hw + 3);
             double hxx = 0, hxy = 0, hyy = 0;
+            double sgx = 0, sgy = 0;                   // the gradient's sums
+            double sum = 0, sq = 0, tix = 0, tiy = 0;  // the intensity's, and with the gradient
             int idx = 0;
             for (int dy = -hw; dy <= hw; ++dy) {
                 for (int dx = -hw; dx <= hw; ++dx, ++idx) {
@@ -242,14 +253,35 @@ template <PixelType T>
                     const double iy = 0.5 * (patch[c + pw] - patch[c - pw]);
                     tgx[idx] = ix;
                     tgy[idx] = iy;
+                    sgx += ix;
+                    sgy += iy;
+                    sum += tval[idx];
+                    sq += tval[idx] * tval[idx];
+                    tix += tval[idx] * ix;
+                    tiy += tval[idx] * iy;
                     hxx += ix * ix;
                     hxy += ix * iy;
                     hyy += iy * iy;
                 }
             }
-            const double det = hxx * hyy - hxy * hxy;
-            const double min_eig = detail::min_eigenvalue(hxx, hxy, hyy);
-            if (min_eig / used < params.min_eigenvalue || det <= 0.0) {
+            // With a free offset only the gradient's variation about its mean
+            // holds the position: along a plain ramp, moving and brightening look
+            // the same. So the texture test is on the centred Hessian.
+            const double center = params.brightness_invariant && used > 0 ? 1.0 / used : 0.0;
+            const double cxx = hxx - center * sgx * sgx, cxy = hxy - center * sgx * sgy, cyy = hyy - center * sgy * sgy;
+            const double det = cxx * cyy - cxy * cxy;
+            const double min_eig = detail::min_eigenvalue(cxx, cxy, cyy);
+            // Likewise for the gain: where the gradient is proportional to the
+            // intensity (an exponential profile), moving and scaling look the
+            // same. The threshold is on what is left without the intensity's
+            // direction, and at least 1% has to be left.
+            double held = min_eig;
+            const double spread = sq - center * sum * sum;
+            if (params.brightness_invariant && spread > 0.0) {
+                const double px = tix - center * sum * sgx, py = tiy - center * sum * sgy;
+                held = detail::min_eigenvalue(cxx - px * px / spread, cxy - px * py / spread, cyy - py * py / spread);
+            }
+            if (det <= 0.0 || held / used < params.min_eigenvalue || held < 0.01 * min_eig) {
                 if (params.clip_window && l > 0)
                     continue;
                 status = TrackStatus::Lost;
@@ -259,6 +291,7 @@ template <PixelType T>
             const int iw = static_cast<int>(img.width());
             const int ih = static_cast<int>(img.height());
             bool textured = true;
+            double gain = 1.0;  // contrast of the image over the template's
             for (int iter = 0; iter < params.max_iters; ++iter) {
                 double bx = 0, by = 0;
                 // The part of the window inside this image: its Hessian is the
@@ -266,6 +299,9 @@ template <PixelType T>
                 detail::sample_patch(img, cx + gx, cy + gy, hw, patch);
                 double kxx = hxx, kxy = hxy, kyy = hyy;
                 int visible = used;
+                // Sums over the pixels in use: gradient, template T and image I.
+                double n = 0, gsx = 0, gsy = 0, st = 0, stt = 0, si = 0, sit = 0, sit_x = 0, sit_y = 0, stg_x = 0,
+                       stg_y = 0;
                 idx = 0;
                 for (int dy = -hw; dy <= hw; ++dy) {
                     for (int dx = -hw; dx <= hw; ++dx, ++idx) {
@@ -279,9 +315,46 @@ template <PixelType T>
                             --visible;
                             continue;
                         }
-                        const double e = patch[idx] - tval[idx];
-                        bx += tgx[idx] * e;
-                        by += tgy[idx] * e;
+                        const double iv = patch[idx], tv = tval[idx];
+                        if (params.brightness_invariant) {
+                            n += 1.0;
+                            gsx += tgx[idx];
+                            gsy += tgy[idx];
+                            st += tv;
+                            stt += tv * tv;
+                            si += iv;
+                            sit += tv * iv;
+                            sit_x += tgx[idx] * iv;
+                            sit_y += tgy[idx] * iv;
+                            stg_x += tgx[idx] * tv;
+                            stg_y += tgy[idx] * tv;
+                        } else {
+                            bx += tgx[idx] * (iv - tv);
+                            by += tgy[idx] * (iv - tv);
+                        }
+                    }
+                }
+                double wtt = 0, wti = 0, wtx = 0, wty = 0;  // (co)variances with the template
+                if (n > 0) {
+                    // One least-squares fit of I = gain·(T + ∇T·d) + offset. The offset
+                    // drops out on mean-free values, and the gain by taking the
+                    // template's direction out of the gradients; what is left gives
+                    // gain·d. (A gain fitted by itself takes up part of the motion.)
+                    wtt = stt - st * st / n;
+                    wti = sit - st * si / n;
+                    wtx = stg_x - gsx * st / n;
+                    wty = stg_y - gsy * st / n;
+                    bx = sit_x - gsx * si / n;
+                    by = sit_y - gsy * si / n;
+                    kxx -= gsx * gsx / n;
+                    kxy -= gsx * gsy / n;
+                    kyy -= gsy * gsy / n;
+                    if (wtt > 0.0) {
+                        bx -= wtx * wti / wtt;
+                        by -= wty * wti / wtt;
+                        kxx -= wtx * wtx / wtt;
+                        kxy -= wtx * wty / wtt;
+                        kyy -= wty * wty / wtt;
                     }
                 }
                 const double kdet = kxx * kyy - kxy * kxy;
@@ -294,15 +367,22 @@ template <PixelType T>
                     break;
                 }
                 // Solve H d = b, then inverse-compositional update g -= d.
-                const double dxk = (kyy * bx - kxy * by) / kdet;
-                const double dyk = (-kxy * bx + kxx * by) / kdet;
+                double dxk = (kyy * bx - kxy * by) / kdet;
+                double dyk = (-kxy * bx + kxx * by) / kdet;
+                if (wtt > 0.0) {
+                    gain = (wti - wtx * dxk - wty * dyk) / wtt;
+                    const double g = std::max(gain, 0.5);  // a small gain must not blow up the step
+                    dxk /= g;
+                    dyk /= g;
+                }
                 gx -= dxk;
                 gy -= dyk;
                 if (std::sqrt(dxk * dxk + dyk * dyk) < params.residual_eps)
                     break;
             }
 
-            if (!textured) {
+            // A window without the template's contrast fits any position.
+            if (!textured || gain < 0.1) {
                 if (l > 0)
                     continue;  // as above: the finer level starts from the last good flow
                 status = TrackStatus::Lost;

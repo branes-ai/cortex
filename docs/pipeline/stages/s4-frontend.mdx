@@ -108,9 +108,10 @@ What ships (`FrontendParams`):
 | `pyramid_levels` | 5 | three levels lose features that move tens of pixels a frame |
 | `klt.window_half` | 7 (15 px) | |
 | `klt.clip_window` | on | a window that crosses the image border is clipped, not rejected; rejecting lost over half of the new features on their first frame |
+| `klt.brightness_invariant` | on | each window solves for its own gain and offset; without it a change of exposure reads as motion ([account](../../benchmarks/openvins-parity.mdx#s4-brightness-read-as-motion)) |
 | `fb_max_residual` | 1 px | track back to the previous frame and compare; costs a second KLT pass |
 | `ransac_threshold_px` | 1 px | epipolar RANSAC between the two frames |
-| `equalize` | off | histogram equalization: better on V1_03, worse on MH_04 and V1_01 |
+| `equalize` | off | histogram equalization: worse on MH_04 and V1_01, and `brightness_invariant` does more for V1_03 |
 
 Clipping needs the two gates. Alone it raises the outlier share, because it keeps
 border features that then have to be judged.
@@ -119,7 +120,7 @@ border features that then have to be judged.
 
 ```bash
 s4_track_error --dataset /path/to/V1_03_difficult/mav0            # the shipped front end
-s4_track_error --dataset … --set levels=3,fb=0,ransac=0,clip=0    # as it was
+s4_track_error --dataset … --set levels=3,fb=0,ransac=0,clip=0,light=0    # as it was
 ```
 
 It runs the shipped stage on the images, triangulates every track from the
@@ -128,6 +129,6 @@ that S6's `R` has to describe, and the share of outliers that S6d has to reject.
 No filter is involved, so a filter defect cannot hide a front-end one.
 
 <Aside type="tip" title="Status — gated and measured">
-  Tracks more than 3 px off fell from 48.5% to 4.2% on V1_03 and from 14.2% to
+  Tracks more than 3 px off fell from 48.5% to 3.8% on V1_03 and from 14.2% to
   1.8% on V1_01. The inliers measure 0.3–0.8 px, which is what sets `R` to 1 px.
 </Aside>

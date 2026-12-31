@@ -196,12 +196,18 @@ TEST_CASE("S4 forward-backward gate drops tracks that fail the round trip", "[sd
 // (it lives in branes::tools, which the SDK tests do not link).
 using posit32 = sw::universal::posit<32, 2>;
 
+// The scene moves by whole pixels, so its first two images are equal. A feature
+// lost right after them has no parallax at all, and whether it triangulates is
+// decided by rounding, differently in each type. One pixel is 0.3 degrees here.
+constexpr double kSeenToMove = 0.01;
+
 // The double run of the same scene, per frame: position (x, y, z).
 const std::vector<std::array<double, 3>>& double_positions() {
     static const std::vector<std::array<double, 3>> ref = [] {
         auto est = branes::test::make_estimator<double>();
         bs::VioConfig cfg;
         cfg.max_clones = 5;
+        cfg.min_parallax_deg = kSeenToMove;
         est.configure(cfg);
         est.activate();
         std::vector<std::array<double, 3>> out;
@@ -220,6 +226,7 @@ TEMPLATE_TEST_CASE(
     auto est = branes::test::make_estimator<S>();
     bs::VioConfig cfg;
     cfg.max_clones = 5;
+    cfg.min_parallax_deg = kSeenToMove;
     est.configure(cfg);
     est.activate();
 
