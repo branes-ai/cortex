@@ -291,6 +291,7 @@ template <PixelType T>
             const int iw = static_cast<int>(img.width());
             const int ih = static_cast<int>(img.height());
             bool textured = true;
+            double gain = 1.0;  // contrast of the image over the template's
             for (int iter = 0; iter < params.max_iters; ++iter) {
                 double bx = 0, by = 0;
                 // The part of the window inside this image: its Hessian is the
@@ -299,7 +300,7 @@ template <PixelType T>
                 double kxx = hxx, kxy = hxy, kyy = hyy;
                 int visible = used;
                 // Sums over the pixels in use: gradient, template T and image I.
-                double n = 0, gsx = 0, gsy = 0, st = 0, stt = 0, si = 0, sii = 0, sit_x = 0, sit_y = 0, stg_x = 0,
+                double n = 0, gsx = 0, gsy = 0, st = 0, stt = 0, si = 0, sit = 0, sit_x = 0, sit_y = 0, stg_x = 0,
                        stg_y = 0;
                 idx = 0;
                 for (int dy = -hw; dy <= hw; ++dy) {
@@ -322,7 +323,7 @@ template <PixelType T>
                             st += tv;
                             stt += tv * tv;
                             si += iv;
-                            sii += iv * iv;
+                            sit += tv * iv;
                             sit_x += tgx[idx] * iv;
                             sit_y += tgy[idx] * iv;
                             stg_x += tgx[idx] * tv;
@@ -333,16 +334,28 @@ template <PixelType T>
                         }
                     }
                 }
+                double wtt = 0, wti = 0, wtx = 0, wty = 0;  // (co)variances with the template
                 if (n > 0) {
-                    // Offset: least squares with a free constant is the same solve
-                    // on mean-free values. Gain: the ratio of the two spreads.
-                    const double vt = stt - st * st / n, vi = sii - si * si / n;
-                    const double gain = vt > 0.0 && vi > 0.0 ? std::clamp(std::sqrt(vt / vi), 0.5, 2.0) : 1.0;
-                    bx = gain * (sit_x - gsx * si / n) - (stg_x - gsx * st / n);
-                    by = gain * (sit_y - gsy * si / n) - (stg_y - gsy * st / n);
+                    // One least-squares fit of I = gain·(T + ∇T·d) + offset. The offset
+                    // drops out on mean-free values, and the gain by taking the
+                    // template's direction out of the gradients; what is left gives
+                    // gain·d. (A gain fitted by itself takes up part of the motion.)
+                    wtt = stt - st * st / n;
+                    wti = sit - st * si / n;
+                    wtx = stg_x - gsx * st / n;
+                    wty = stg_y - gsy * st / n;
+                    bx = sit_x - gsx * si / n;
+                    by = sit_y - gsy * si / n;
                     kxx -= gsx * gsx / n;
                     kxy -= gsx * gsy / n;
                     kyy -= gsy * gsy / n;
+                    if (wtt > 0.0) {
+                        bx -= wtx * wti / wtt;
+                        by -= wty * wti / wtt;
+                        kxx -= wtx * wtx / wtt;
+                        kxy -= wtx * wty / wtt;
+                        kyy -= wty * wty / wtt;
+                    }
                 }
                 const double kdet = kxx * kyy - kxy * kxy;
                 if (params.clip_window && !detail::window_usable(iw, ih, cx + gx, cy + gy, 0.0, params))
@@ -354,15 +367,22 @@ template <PixelType T>
                     break;
                 }
                 // Solve H d = b, then inverse-compositional update g -= d.
-                const double dxk = (kyy * bx - kxy * by) / kdet;
-                const double dyk = (-kxy * bx + kxx * by) / kdet;
+                double dxk = (kyy * bx - kxy * by) / kdet;
+                double dyk = (-kxy * bx + kxx * by) / kdet;
+                if (wtt > 0.0) {
+                    gain = (wti - wtx * dxk - wty * dyk) / wtt;
+                    const double g = std::clamp(gain, 0.5, 2.0);
+                    dxk /= g;
+                    dyk /= g;
+                }
                 gx -= dxk;
                 gy -= dyk;
                 if (std::sqrt(dxk * dxk + dyk * dyk) < params.residual_eps)
                     break;
             }
 
-            if (!textured) {
+            // A window without the template's contrast fits any position.
+            if (!textured || gain < 0.1) {
                 if (l > 0)
                     continue;  // as above: the finer level starts from the last good flow
                 status = TrackStatus::Lost;

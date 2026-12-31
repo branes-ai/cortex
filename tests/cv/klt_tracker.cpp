@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
 #include <vector>
 
@@ -151,6 +152,27 @@ TEST_CASE("KLT reports Lost on a plain ramp, where motion and brightness look th
             ramp(y, x) = static_cast<float>(x + 0.5 * y);
     const cv::Pyramid<float> p(ramp.view(), 1, 2.0);
     REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}})[0].status == cv::TrackStatus::Lost);
+}
+
+TEST_CASE("KLT's gain does not take up a motion", "[cv][klt]") {
+    // The template moved by half a pixel, and an offset of 0.25. The two frames'
+    // contrasts differ over the window, so a gain fitted from their ratio
+    // cancels nearly all of the first step and the tracker stops at 0.01 px.
+    cv::OwnedImage<std::uint8_t> a(9, 9), b(9, 9);
+    for (int y = 0; y < 9; ++y)
+        for (int x = 0; x < 9; ++x) {
+            const int u = x - 4, v = y - 4;
+            a(y, x) = static_cast<std::uint8_t>(100 + 13 * u + u * u + v * v);
+            b(y, x) = static_cast<std::uint8_t>(94 + 12 * u + u * u + v * v);
+        }
+    const cv::Pyramid<std::uint8_t> pa(a.view(), 1, 2.0), pb(b.view(), 1, 2.0);
+    cv::KltParams prm{};
+    prm.window_half = 2;
+    const auto r = cv::track_klt_pyramidal(pa, pb, {{4, 4, 0}}, prm)[0];
+    INFO("tracked to " << r.x << ", " << r.y);
+    REQUIRE(r.status == cv::TrackStatus::Tracked);
+    REQUIRE(std::abs(r.x - 4.5f) < 0.05f);
+    REQUIRE(std::abs(r.y - 4.0f) < 0.05f);
 }
 
 TEST_CASE("KLT reports Lost where motion and a gain look the same", "[cv][klt]") {
