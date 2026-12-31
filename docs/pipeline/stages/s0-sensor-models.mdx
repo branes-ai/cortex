@@ -215,6 +215,8 @@ Cortex provides a generalized static release tool, **`s0_inspect`**, which can b
 ```bash
 # Execute the real-data sensor inspector on EuRoC V1_01_easy
 s0_inspect --dataset /path/to/V1_01_easy/mav0 --out build/s0 --frame 0
+# Draw its output: build/s0/frames/distortion.svg and imu_allan.svg
+node docs-site/scripts/gen-overlay.mjs build/s0
 ```
 
 This generates two critical diagnostic overlays:
@@ -226,11 +228,18 @@ Superimposes an ideal, distortion-free rectilinear grid (grey) against the actua
 ![RadTan Projection Jacobian sensitivity distribution over the image coordinate space](../../assessments/figures/s0/jacobian_radtan.svg)
 
 ### B. IMU Allan Deviation Curve (`imu_allan.svg`)
-Computes the **Allan Deviation** of the gyroscope and accelerometer streams under static conditions. The Allan deviation curve (plotted on a log-log scale) allows you to extract:
+Computes the **Allan Deviation** of the gyroscope and accelerometer streams over the whole `imu0` recording. The tool does not select the still parts. On a long **stationary** recording, the curve (plotted on a log-log scale) allows you to extract:
 1.  **White Noise Density (N)**: Sourced from the slope of $-0.5$ at $t = 1\text{ s}$. This represents the continuous-time noise parameters used in the process noise covariance $\mathbf{Q}$.
 2.  **Bias Instability (B)**: Sourced from the flat bottom of the curve.
 3.  **Random Walk (K)**: Sourced from the slope of $+0.5$ at long integration times.
 
-![IMU Allan Deviation Curve for Gyros and Accelerometers showing noise densities N and bias random walk walk slope offsets](../../assessments/figures/s0/timeoffset.svg)
+![Allan deviation of the three gyro and three accelerometer axes on the V1_01 flight; the curves rise and fall with the motion instead of following the noise slopes](../../assessments/figures/s0/imu_allan_v101.svg)
 
-Running `s0_inspect` on the physical drone rig allows you to verify that your configured process noises exactly match the true physical noise profile of the sensor, protecting the filter from initial over-confidence.
+This is `V1_01_easy`, which is a flight, so the curves show the motion of the vehicle and not the noise of the sensor. The densities in the legend are far above the ones the dataset gives for a static sensor (`imu0/sensor.yaml`):
+
+| | Measured on the flight | Static, from the dataset | Ratio |
+| :--- | :--- | :--- | :--- |
+| Gyroscope (rad/s/√Hz) | 2.5e-3 to 4.2e-3 | 1.7e-4 | 14× to 25× |
+| Accelerometer (m/s²/√Hz) | 3.2e-2 to 6.1e-2 | 2.0e-3 | 16× to 30× |
+
+Do not set the process noise from a flight. To check the configured noise of a rig, record it standing still (hours, for the bias terms) and run `s0_inspect` on that recording.
