@@ -76,7 +76,7 @@ public:
                 s = std::move(it->second);
                 open_.erase(it);
             }
-            s.push_back({*pose, {{b[0] / b[2], b[1] / b[2]}}});
+            s.push_back({*pose, {{b[0] / b[2], b[1] / b[2]}}, {{o.u, o.v}}});
             if (s.size() == window_) {
                 score(s);
                 s.clear();
@@ -122,7 +122,8 @@ public:
 private:
     struct Obs {
         SE3 pose;
-        math::lie::detail::Vec<double, 2> xy;
+        math::lie::detail::Vec<double, 2> xy;  ///< normalized, undistorted
+        math::lie::detail::Vec<double, 2> px;  ///< as measured
     };
     using Span = std::vector<Obs>;
     struct Row {
@@ -157,9 +158,13 @@ private:
                 ++failed_;
                 return;
             }
-            sse += (o.xy[0] - J.h[0]) * (o.xy[0] - J.h[0]) + (o.xy[1] - J.h[1]) * (o.xy[1] - J.h[1]);
+            // In the image: the lens distortion shrinks a pixel's share of the
+            // normalized plane toward the edges, so fx alone would not do.
+            const auto uv = cam_.project({J.h[0], J.h[1], 1.0});
+            const auto& px = span[o.clone_index].px;
+            sse += (px[0] - uv[0]) * (px[0] - uv[0]) + (px[1] - uv[1]) * (px[1] - uv[1]);
         }
-        sigma_.push_back({cam_.fx() * std::sqrt(sse / static_cast<double>(2 * span.size() - 3)), span.size()});
+        sigma_.push_back({std::sqrt(sse / static_cast<double>(2 * span.size() - 3)), span.size()});
     }
 
     IdealTracks<double> poses_;  // for the interpolated ground-truth pose

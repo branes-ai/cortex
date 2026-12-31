@@ -24,8 +24,9 @@
 //   translation, which moves the features, but a pure rotation moves them as
 //   well, and the IMU's test rejects that. Track noise displaces a feature as
 //   much over one frame as over five, while motion adds up, so the one-frame
-//   median is taken out in quadrature: the smallest of the window's, so that a
-//   motion starting in its last frame is not taken for noise. Without that, 1 px of noise (1.7 px of
+//   median is taken out in quadrature. It is measured about the displacement the
+//   features share, which is motion, even one that reverses every frame, and is
+//   the smallest of the window's. Without that, 1 px of noise (1.7 px of
 //   median displacement) hid every rest, and the free velocity diverged.
 // On the 11 EuRoC sequences the pair, before the noise was taken out (#600),
 // fired at none of the 24,353 frames whose
@@ -72,7 +73,7 @@ struct Diagnostics {
     bool vision_still = false;
     T rate_variation = T{0};   ///< rad/s
     T disparity_px = T{0};     ///< median over `frames`, less the noise, pixels
-    T noise_px = T{0};         ///< smallest one-frame median: what the track noise alone displaces
+    T noise_px = T{0};         ///< what the track noise alone displaces in one frame (median)
     std::size_t features = 0;  ///< features the disparity is the median of
 };
 
@@ -146,9 +147,17 @@ public:
 private:
     using Frame = std::vector<std::pair<std::uint64_t, std::pair<T, T>>>;  ///< sorted by feature id
 
-    /// How many features two frames share, and their median displacement (px).
-    [[nodiscard]] static std::pair<std::size_t, T> median_displacement(const Frame& a, const Frame& b) {
-        std::vector<T> disp;
+    [[nodiscard]] static T median(std::vector<T> x) {
+        const auto mid = x.begin() + static_cast<std::ptrdiff_t>(x.size() / 2);
+        std::nth_element(x.begin(), mid, x.end());
+        return *mid;
+    }
+
+    /// How many features two frames share, and their median displacement (px),
+    /// optionally about the component-wise median of all displacements.
+    [[nodiscard]] static std::pair<std::size_t, T>
+    median_displacement(const Frame& a, const Frame& b, bool about_common = false) {
+        std::vector<T> du, dv;
         std::size_t i = 0, j = 0;
         while (i < a.size() && j < b.size()) {
             if (a[i].first < b[j].first) {
@@ -156,27 +165,29 @@ private:
             } else if (b[j].first < a[i].first) {
                 ++j;
             } else {
-                const T du = b[j].second.first - a[i].second.first;
-                const T dv = b[j].second.second - a[i].second.second;
-                disp.push_back(math::lie::detail::sqrt_(du * du + dv * dv));
+                du.push_back(b[j].second.first - a[i].second.first);
+                dv.push_back(b[j].second.second - a[i].second.second);
                 ++i;
                 ++j;
             }
         }
-        if (disp.empty())
+        if (du.empty())
             return {0, T{0}};
-        const auto mid = disp.begin() + static_cast<std::ptrdiff_t>(disp.size() / 2);
-        std::nth_element(disp.begin(), mid, disp.end());
-        return {disp.size(), *mid};
+        const T cu = about_common ? median(du) : T{0}, cv = about_common ? median(dv) : T{0};
+        std::vector<T> disp(du.size());
+        for (std::size_t k = 0; k < du.size(); ++k)
+            disp[k] = math::lie::detail::sqrt_((du[k] - cu) * (du[k] - cu) + (dv[k] - cv) * (dv[k] - cv));
+        return {disp.size(), median(std::move(disp))};
     }
 
-    /// The smallest one-frame median displacement in the window: track noise is
-    /// in every frame, a motion that has just begun only in the last ones.
+    /// The smallest one-frame median displacement in the window, about the
+    /// displacement all features share: that one is motion, not noise. The
+    /// smallest, since a motion that has just begun is only in the last frames.
     [[nodiscard]] T track_noise() const {
         bool any = false;
         T least = T{0};
         for (std::size_t i = 1; i < frames_.size(); ++i) {
-            const auto [n, step] = median_displacement(frames_[i - 1], frames_[i]);
+            const auto [n, step] = median_displacement(frames_[i - 1], frames_[i], true);
             if (n >= opt_.min_features && (!any || step < least)) {
                 least = step;
                 any = true;

@@ -132,15 +132,19 @@ TEST_CASE("S10 matched-noise control: FEJ keeps the yaw uncertainty and S7 adds 
 }
 
 // Landmarks that stay in the state gather the spurious yaw information of every
-// frame, so S7 needs FEJ far more than the MSCKF update does.
-TEST_CASE("S10 matched-noise control: S7 without FEJ collapses the yaw uncertainty",
-          "[sdk][s10][calibration][fej][slow][nightly]") {
+// frame, so S7 needs FEJ far more than the MSCKF update does: without it the yaw
+// sigma fell to 1% and the yaw NEES was 717. The backend therefore creates no
+// landmark then, and the run is the pure MSCKF's.
+TEST_CASE("S10 matched-noise control: no S7 landmarks without FEJ", "[sdk][s10][calibration][fej][slow][nightly]") {
     branes::sdk::VioConfig cfg;
     cfg.first_estimate_jacobians = false;
-    const auto r = control(cfg);
-    INFO("yaw NEES " << r.yaw << ", kept " << r.yaw_kept);
-    CHECK(r.yaw_kept < 0.05);
-    CHECK(r.yaw > 50.0);
+    auto msckf = cfg;
+    msckf.max_slam_landmarks = 0;
+    REQUIRE(cfg.max_slam_landmarks > 0);
+    const auto r = ev::matched_noise_control<T>(1, 1.0, ev::SyntheticConfig<T>{}.onset_s, true, true, cfg);
+    const auto m = ev::matched_noise_control<T>(1, 1.0, ev::SyntheticConfig<T>{}.onset_s, true, true, msckf);
+    CHECK(r.ate == m.ate);
+    CHECK(r.yaw_sigma_last == m.yaw_sigma_last);
 }
 
 // S6: what an R that is too wide costs. The filter shipped with 0.01 normalized

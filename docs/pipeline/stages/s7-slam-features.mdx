@@ -53,8 +53,8 @@ landmark is dropped when its track ends or when it fails the gate twice in a row
 A landmark is updated every frame. If each update is linearized at a new estimate,
 each adds a little information about heading, which nothing observes. On matched
 noise (8 seeds) the yaw σ fell to **1%** of its value without
-[FEJ](s6-msckf-update.mdx) and stayed at 99% with it. Do not set
-`first_estimate_jacobians = false` with landmarks on.
+[FEJ](s6-msckf-update.mdx) and stayed at 99% with it. So with
+`first_estimate_jacobians = false` the backend creates no landmarks.
 
 ## What it gains
 

@@ -133,6 +133,12 @@ void sample_patch(const Image<const T>& img, double cx, double cy, int r, std::v
     return k;
 }
 
+/// The smaller eigenvalue of the symmetric [xx xy; xy yy].
+[[nodiscard]] inline double min_eigenvalue(double xx, double xy, double yy) {
+    const double trace = xx + yy, det = xx * yy - xy * xy;
+    return 0.5 * (trace - std::sqrt(std::max(0.0, trace * trace - 4.0 * det)));
+}
+
 /// True if a window at (cx, cy) on a w×h level can be solved: wholly inside
 /// (all-or-nothing), or, clipped, with its centre and half its pixels inside.
 /// `margin` is what one sample needs around it: 1 for the gradient, 0 without.
@@ -242,8 +248,7 @@ template <PixelType T>
                 }
             }
             const double det = hxx * hyy - hxy * hxy;
-            const double trace = hxx + hyy;
-            const double min_eig = 0.5 * (trace - std::sqrt(std::max(0.0, trace * trace - 4.0 * det)));
+            const double min_eig = detail::min_eigenvalue(hxx, hxy, hyy);
             if (min_eig / used < params.min_eigenvalue || det <= 0.0) {
                 if (params.clip_window && l > 0)
                     continue;
@@ -259,6 +264,7 @@ template <PixelType T>
                 // template's when nothing is clipped here.
                 detail::sample_patch(img, cx + gx, cy + gy, hw, patch);
                 double kxx = hxx, kxy = hxy, kyy = hyy;
+                int visible = used;
                 idx = 0;
                 for (int dy = -hw; dy <= hw; ++dy) {
                     for (int dx = -hw; dx <= hw; ++dx, ++idx) {
@@ -269,6 +275,7 @@ template <PixelType T>
                             kxx -= tgx[idx] * tgx[idx];
                             kxy -= tgx[idx] * tgy[idx];
                             kyy -= tgy[idx] * tgy[idx];
+                            --visible;
                             continue;
                         }
                         const double e = patch[idx] - tval[idx];
@@ -279,8 +286,9 @@ template <PixelType T>
                 const double kdet = kxx * kyy - kxy * kxy;
                 if (params.clip_window && !detail::window_usable(iw, ih, cx + gx, cy + gy, 0.0, params))
                     break;  // reported below: the window left the image
-                if (!(kdet > 0.0)) {
-                    // What is left of the window has no texture to track on.
+                if (!(kdet > 0.0) ||
+                    (visible < used && !(detail::min_eigenvalue(kxx, kxy, kyy) >= params.min_eigenvalue * visible))) {
+                    // What is left of the window has too little texture to track on.
                     if (l == 0)
                         status = TrackStatus::Lost;
                     break;

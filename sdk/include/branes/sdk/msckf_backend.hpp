@@ -893,7 +893,7 @@ private:
     // when the track was consumed.
     bool promote_to_landmark(std::uint64_t id) {
         namespace s7 = msckf::stages::s7_slam_features;
-        if (config_.max_slam_landmarks <= 0 ||
+        if (!config_.first_estimate_jacobians || config_.max_slam_landmarks <= 0 ||
             state_.landmarks.size() >= static_cast<std::size_t>(config_.max_slam_landmarks))
             return false;
         const auto it = tracks_.find(id);

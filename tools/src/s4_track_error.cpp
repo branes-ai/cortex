@@ -85,9 +85,10 @@ int main(int argc, char** argv) {
         }
         const auto s = meter.finish();
         std::printf(
-            "tracks %zu obs/track %.1f | track rms px: median %.2f p90 %.2f | outlier tracks (rms>3px) %.1f%% | "
+            "tracks %zu failed %zu obs/track %.1f | track rms px: median %.2f p90 %.2f | rms>3px or failed %.1f%% | "
             "inlier rms %.2f px\n",
             s.tracks,
+            s.failed,
             s.mean_length,
             s.median_px,
             s.p90_px,

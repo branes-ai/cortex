@@ -81,23 +81,27 @@ TEST_CASE("S8 does not fire on a constant-velocity glide", "[sdk][msckf][s8]") {
     REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(10.0, 0.5));
 }
 
-TEST_CASE("S8 does not take the first moving frame for track noise", "[sdk][msckf][s8]") {
-    // At rest, then 2 px in the last frame: the one-frame displacement equals
-    // the one over the window, so subtracting that frame's would leave zero.
-    s8::Detector<T> d;
-    feed_gyro(d, 0.0, 0.0);
-    for (int f = 0; f <= 5; ++f) {
-        std::vector<branes::sdk::FrontendObservation<T>> obs(30);
-        for (std::size_t i = 0; i < obs.size(); ++i) {
-            obs[i].feature_id = i;
-            obs[i].u = 10.0 * static_cast<T>(i) + (f == 5 ? 2.0 : 0.0);
+TEST_CASE("S8 does not take a motion shared by all features for track noise", "[sdk][msckf][s8]") {
+    // Both move 2 px over the window and 2 px in one frame, as noise would: a
+    // motion that starts in the last frame, and one that reverses every frame.
+    // Only what the features do not share is noise.
+    for (const bool alternating : {false, true}) {
+        s8::Detector<T> d;
+        feed_gyro(d, 0.0, 0.0);
+        for (int f = 0; f <= 5; ++f) {
+            std::vector<branes::sdk::FrontendObservation<T>> obs(30);
+            for (std::size_t i = 0; i < obs.size(); ++i) {
+                obs[i].feature_id = i;
+                obs[i].u = 10.0 * static_cast<T>(i) + ((alternating ? f % 2 == 1 : f == 5) ? 2.0 : 0.0);
+            }
+            d.push_frame(obs);
         }
-        d.push_frame(obs);
+        const auto r = d.check();
+        INFO("alternating " << alternating << ", noise " << r.noise_px);
+        REQUIRE(r.imu_still);
+        REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(2.0, 1e-9));
+        REQUIRE_FALSE(r.still);
     }
-    const auto r = d.check();
-    REQUIRE(r.imu_still);
-    REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(2.0, 1e-9));
-    REQUIRE_FALSE(r.still);
 }
 
 TEST_CASE("S8 rejects a window too short to tell motion from noise", "[sdk][msckf][s8]") {

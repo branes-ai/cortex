@@ -162,3 +162,73 @@ TEST_CASE("S7: a feature too uncertain for its depth is left to the MSCKF", "[sd
     REQUIRE(s.dim() == d);
     REQUIRE(s.covariance().d == P.d);
 }
+
+TEST_CASE("S7 with FEJ: Jacobians at the first estimates, residual at the mean", "[sdk][stages][s7][fej]") {
+    ms::State<T> s(0.05);
+    s.fej = true;
+    const ms::Propagator<T> prop;
+    for (std::size_t i = 0; i < 6; ++i) {
+        s.p = Vec3{{0.3 * static_cast<T>(i), 0.0, 0.0}};
+        (void)st::s3_augmentation::apply(s, static_cast<double>(i));
+    }
+    const auto up = updater();
+    REQUIRE(s7::initialize(s, up, 7, track_of(s, kFeature)).added);
+    (void)st::s3_augmentation::apply(s, 6.0);
+    // An update moves the means; the first estimates stay behind.
+    const std::size_t c = s.clones.size() - 1;
+    s.clones[c].R = s.clones[c].R * ms::State<T>::SO3::exp(Vec3{{0.02, -0.03, 0.04}});
+    s.clones[c].p = s.clones[c].p + Vec3{{0.05, -0.04, 0.03}};
+    s.landmarks[0].p = s.landmarks[0].p + Vec3{{-0.06, 0.05, 0.08}};
+
+    const auto& lm = s.landmarks[0];
+    const auto& cl = s.clones[c];
+    const ms::CameraObservation<T> o{c, 0, view(s, c, lm.p)};
+    // |H N| for yaw about the vertical, with N taken at the given estimates:
+    // dtheta = R^T e_z, dp = e_z x p for the clone and for the landmark.
+    const auto yaw = [](const auto& J, const auto& R, const Vec3& p, const Vec3& f) {
+        const Vec3 u = R.inverse() * Vec3{{0.0, 0.0, 1.0}};
+        const Vec3 d{{-(f[1] - p[1]), f[0] - p[0], 0.0}};  // e_z x (f - p)
+        T worst = 0;
+        for (std::size_t a = 0; a < 2; ++a) {
+            T h = 0;
+            for (std::size_t b = 0; b < 3; ++b)
+                h += J.Htheta(a, b) * u[b] + J.Hf(a, b) * d[b];
+            worst = std::max(worst, std::abs(h));
+        }
+        return worst;
+    };
+    const auto J = up.landmark_jacobians(s, o, lm.p, lm.p_first);
+    REQUIRE(J.valid);
+    CHECK(yaw(J, cl.R_first, cl.p_first, lm.p_first) < 1e-12);
+    CHECK(yaw(J, cl.R, cl.p, lm.p) > 1e-3);
+    CHECK(std::abs(o.xy[0] - J.h[0]) < 1e-12);  // seen exactly where the means put it
+    CHECK(std::abs(o.xy[1] - J.h[1]) < 1e-12);
+
+    // The stage must use exactly those Jacobians: its covariance is the one a
+    // hand-assembled update with J leaves, and differs from one linearized at p.
+    const auto manual = [&](const Vec3& lin) {
+        auto m = s;
+        const auto K = up.landmark_jacobians(m, o, m.landmarks[0].p, lin);
+        ms::DynMat<T> H(2, m.dim());
+        for (std::size_t a = 0; a < 2; ++a)
+            for (std::size_t b = 0; b < 3; ++b) {
+                H(a, m.clone_offset(c) + b) = K.Htheta(a, b);
+                H(a, m.clone_offset(c) + 3 + b) = -K.Hf(a, b);
+                H(a, m.landmark_offset(0) + b) = K.Hf(a, b);
+            }
+        const std::vector<T> r(2, 0.0), R(2, kSigma * kSigma);
+        (void)ms::StateHelper<T>::ekf_update(m, H, std::span<const T>{r}, std::span<const T>{R});
+        return m.covariance();
+    };
+    const auto right = manual(lm.p_first), wrong = manual(lm.p);
+    const std::vector<s7::Observation<T>> obs{{7, 0, o.xy}};
+    REQUIRE(s7::update(s, up, std::span<const s7::Observation<T>>{obs}).used == 1);
+    const auto P = s.covariance();
+    T to_right = 0, to_wrong = 0;
+    for (std::size_t i = 0; i < P.d.size(); ++i) {
+        to_right = std::max(to_right, std::abs(P.d[i] - right.d[i]));
+        to_wrong = std::max(to_wrong, std::abs(P.d[i] - wrong.d[i]));
+    }
+    CHECK(to_right < 1e-12);
+    CHECK(to_wrong > 1e-7);
+}

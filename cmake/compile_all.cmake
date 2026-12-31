@@ -42,6 +42,8 @@ function(compile_all)
             branes::test_support
         )
         target_compile_features(${name} PRIVATE cxx_std_20)
+        # The header-only filter instantiates past COFF's 65k sections in Debug.
+        target_compile_options(${name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/bigobj>)
         if(CA_FOLDER)
             set_target_properties(${name} PROPERTIES FOLDER "${CA_FOLDER}")
         endif()

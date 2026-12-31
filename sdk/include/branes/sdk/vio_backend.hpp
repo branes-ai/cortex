@@ -111,7 +111,8 @@ struct VioConfig {
     /// instead of being spent on one MSCKF update. 0 = pure MSCKF. Needs
     /// `first_estimate_jacobians`: a landmark is updated every frame, so
     /// without them it collects spurious yaw information every frame (the yaw
-    /// σ fell to 1% of its value in tests/sdk/calibration_probe.cpp).
+    /// σ fell to 1% of its value on matched noise). With them off, no landmark
+    /// is created, whatever this says.
     int max_slam_landmarks = 50;
     /// Skip the stationary-window static init and bootstrap from the dynamic
     /// visual-inertial alignment instead. For a known moving start (the drone
