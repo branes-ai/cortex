@@ -371,7 +371,7 @@ template <PixelType T>
                 double dyk = (-kxy * bx + kxx * by) / kdet;
                 if (wtt > 0.0) {
                     gain = (wti - wtx * dxk - wty * dyk) / wtt;
-                    const double g = std::clamp(gain, 0.5, 2.0);
+                    const double g = std::max(gain, 0.5);  // a small gain must not blow up the step
                     dxk /= g;
                     dyk /= g;
                 }

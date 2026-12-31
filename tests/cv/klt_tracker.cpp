@@ -175,6 +175,28 @@ TEST_CASE("KLT's gain does not take up a motion", "[cv][klt]") {
     REQUIRE(std::abs(r.y - 4.0f) < 0.05f);
 }
 
+TEST_CASE("KLT follows a motion through a large gain", "[cv][klt]") {
+    // Half a pixel, at the same brightness and at four times the contrast. A
+    // limit of 2 on the gain doubled each step, and the point went back and forth.
+    for (const int gain : {1, 4}) {
+        cv::OwnedImage<float> a(9, 9), b(9, 9);
+        for (int y = 0; y < 9; ++y)
+            for (int x = 0; x < 9; ++x) {
+                const float u = static_cast<float>(x - 4), v = static_cast<float>(y - 4);
+                a(y, x) = u * u + v * v;
+                b(y, x) = static_cast<float>(gain) * (u * u - u + v * v + 0.25f);
+            }
+        const cv::Pyramid<float> pa(a.view(), 1, 2.0), pb(b.view(), 1, 2.0);
+        cv::KltParams prm{};
+        prm.window_half = 2;
+        const auto r = cv::track_klt_pyramidal(pa, pb, {{4, 4, 0}}, prm)[0];
+        INFO("gain " << gain << ": tracked to " << r.x << ", " << r.y);
+        REQUIRE(r.status == cv::TrackStatus::Tracked);
+        REQUIRE(std::abs(r.x - 4.5f) < 0.1f);
+        REQUIRE(std::abs(r.y - 4.0f) < 0.1f);
+    }
+}
+
 TEST_CASE("KLT reports Lost where motion and a gain look the same", "[cv][klt]") {
     // Exponential along x, textured along y: a shift along x is exactly a gain,
     // so the tracker cannot see it. With the same texture and a profile that is
