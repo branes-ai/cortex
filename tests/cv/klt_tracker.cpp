@@ -175,6 +175,21 @@ TEST_CASE("KLT's gain does not take up a motion", "[cv][klt]") {
     REQUIRE(std::abs(r.y - 4.0f) < 0.05f);
 }
 
+TEST_CASE("KLT reports Lost where motion and an offset look the same", "[cv][klt]") {
+    // A constant slope along x and texture along y: H is well conditioned, but a
+    // shift along x only adds a constant. Without the offset the point tracks.
+    // The window's mean is zero, so that the gain alone does not reject it.
+    cv::OwnedImage<float> img(120, 120);
+    for (int y = 0; y < 120; ++y)
+        for (int x = 0; x < 120; ++x)
+            img(y, x) = static_cast<float>((x - 60) + 20.0 * std::sin(0.4 * (y - 60)));
+    const cv::Pyramid<float> p(img.view(), 1, 2.0);
+    cv::KltParams prm{};
+    REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}}, prm)[0].status == cv::TrackStatus::Lost);
+    prm.brightness_invariant = false;
+    REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}}, prm)[0].status == cv::TrackStatus::Tracked);
+}
+
 TEST_CASE("KLT follows a motion through a large gain", "[cv][klt]") {
     // Half a pixel, at the same brightness and at four times the contrast. A
     // limit of 2 on the gain doubled each step, and the point went back and forth.

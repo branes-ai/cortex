@@ -52,7 +52,9 @@ struct KltParams {
     /// Matthews, "Lucas-Kanade 20 Years On: Part 3", 2003). Without it a change
     /// of exposure or shading reads as motion: the solve moves the window along
     /// the gradient until the intensities match, and the error adds up along the
-    /// track.
+    /// track. `min_eigenvalue` then applies to what is left of H once the offset
+    /// and the gain are fitted out, which is less than H itself, and at least 1%
+    /// of H without the offset has to be left.
     bool brightness_invariant = true;
 };
 
