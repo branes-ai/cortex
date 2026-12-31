@@ -69,7 +69,9 @@ Rest at_rest(const branes::sdk::VioConfig& cfg, T noise_px) {
         b.process_camera(t, std::span<const Obs>{obs});
         if (b.initialized() && t > 9.0) {
             const auto& v = b.state().v;
-            out.speed = std::max(out.speed, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]));
+            const T speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            REQUIRE(std::isfinite(speed));  // std::max would drop a NaN
+            out.speed = std::max(out.speed, speed);
         }
     }
     out.initialized = b.initialized();

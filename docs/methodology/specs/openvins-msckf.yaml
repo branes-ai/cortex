@@ -142,7 +142,7 @@ edges:
       - text: NIS ~ χ²(dof) over windows
         check: {file: sdk/include/branes/sdk/eval/invariants/stream_checks.hpp, symbol: check_chi2_window}
         bound:
-          value: "χ²₁₋α(dof) per update, α = 0.05"
+          value: "χ²₁₋α(dof) per update, α = 0.01"
           consumer: msckf_update
           derivation: "the S6d gate rejects above it, so a consistent filter loses α of its inliers and no more"
 

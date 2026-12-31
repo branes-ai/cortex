@@ -226,6 +226,7 @@ TEST_CASE("S7 with FEJ: Jacobians at the first estimates, residual at the mean",
     const auto P = s.covariance();
     T to_right = 0, to_wrong = 0;
     for (std::size_t i = 0; i < P.d.size(); ++i) {
+        REQUIRE(std::isfinite(P.d[i] + right.d[i] + wrong.d[i]));  // std::max would drop a NaN
         to_right = std::max(to_right, std::abs(P.d[i] - right.d[i]));
         to_wrong = std::max(to_wrong, std::abs(P.d[i] - wrong.d[i]));
     }

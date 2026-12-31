@@ -36,3 +36,15 @@ TEST_CASE("equalization leaves an image of one intensity alone", "[cv][histogram
     const auto e = cv::equalize_histogram(std::as_const(a).view());
     REQUIRE(e(3, 4) == 77);
 }
+
+TEST_CASE("equalizeHist is equalize_histogram in the OpenCV call shape", "[cv][histogram]") {
+    branes::cv::OwnedImage<std::uint8_t> img(4, 1);
+    for (std::size_t x = 0; x < 4; ++x)
+        img(0, x) = static_cast<std::uint8_t>(50 + 10 * x);
+    const auto want = branes::cv::equalize_histogram(std::as_const(img).view());
+    branes::cv::equalizeHist(std::as_const(img).view(), img);  // in place, as OpenCV allows
+    REQUIRE(img.width() == 4);
+    for (std::size_t x = 0; x < 4; ++x)
+        REQUIRE(img(0, x) == want(0, x));
+    REQUIRE(img(0, 3) == 255);
+}

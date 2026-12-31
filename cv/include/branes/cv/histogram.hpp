@@ -48,6 +48,12 @@ namespace branes::cv {
     return out;
 }
 
+/// `equalize_histogram` with OpenCV's name and argument order (ADR 0006).
+/// `dst` is replaced; it may own the pixels `src` views.
+inline void equalizeHist(const Image<const std::uint8_t>& src, OwnedImage<std::uint8_t>& dst) {
+    dst = equalize_histogram(src);
+}
+
 }  // namespace branes::cv
 
 #endif  // BRANES_CV_HISTOGRAM_HPP
