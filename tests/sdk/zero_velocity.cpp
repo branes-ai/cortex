@@ -127,8 +127,9 @@ TEST_CASE("S8 does not take flow that differs between features for track noise",
 }
 
 TEST_CASE("S8 measures the noise on the features it measures the motion on", "[sdk][msckf][s8]") {
-    // 12 features glide 0.3 px a frame, 1.5 px over the window. 30 others jitter
-    // by 1.8 px and are never in both the first and the last frame.
+    // 12 features glide 0.3 px a frame, 1.5 px over the window. In every pair of
+    // frames at least 30 others jitter by 1.8 px, but none of those is in both the
+    // first and the last frame: half end before the last, half start after the first.
     s8::Detector<T> d;
     feed_gyro(d, 0.0, 0.0);
     for (int f = 0; f <= 5; ++f) {
@@ -137,7 +138,9 @@ TEST_CASE("S8 measures the noise on the features it measures the motion on", "[s
             obs[i].feature_id = i;
             obs[i].u = 10.0 * static_cast<T>(i) + 0.3 * f;
         }
-        for (std::size_t i = 0; f > 0 && i < 30; ++i) {
+        for (std::size_t i = 0; i < 60; ++i) {
+            if (f == (i < 30 ? 5 : 0))
+                continue;
             branes::sdk::FrontendObservation<T> o;
             o.feature_id = 100 + i;
             o.u = 10.0 * static_cast<T>(i) + ((static_cast<int>(i) + f) % 2 == 0 ? 0.9 : -0.9);
