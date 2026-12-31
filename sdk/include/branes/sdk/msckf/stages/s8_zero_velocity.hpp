@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -127,10 +128,10 @@ public:
             const auto [n, across] = median_displacement(frames_.front(), frames_.back());
             d.features = n;
             if (n >= opt_.min_features) {
-                const T noise = track_noise();
-                d.noise_px = std::min(noise, across);
-                d.disparity_px = math::lie::detail::sqrt_(across * across - d.noise_px * d.noise_px);
-                d.vision_still = noise <= opt_.max_noise_px && d.disparity_px <= opt_.max_disparity_px;
+                d.noise_px = track_noise();
+                const T part = std::min(d.noise_px, across);  // the noise's share of the displacement
+                d.disparity_px = math::lie::detail::sqrt_(across * across - part * part);
+                d.vision_still = d.noise_px <= opt_.max_noise_px && d.disparity_px <= opt_.max_disparity_px;
             }
         }
         d.still = d.imu_still && d.vision_still;
@@ -186,14 +187,27 @@ private:
         return {count, median(std::move(disp))};
     }
 
+    /// The entries of `a` whose feature is also in `b`.
+    [[nodiscard]] static Frame in_both(const Frame& a, const Frame& b) {
+        Frame out;
+        std::set_intersection(
+            a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out), [](const auto& x, const auto& y) {
+                return x.first < y.first;
+            });
+        return out;
+    }
+
     /// The smallest one-frame median displacement in the window, about the
     /// displacement all features share: that one is motion, not noise. The
     /// smallest, since a motion that has just begun is only in the last frames.
+    /// Only over the features in the first and the last frame, whose displacement
+    /// it is taken from; without enough of them it is 0, which subtracts nothing.
     [[nodiscard]] T track_noise() const {
         bool any = false;
         T least = T{0};
+        const Frame ends = in_both(frames_.front(), frames_.back());
         for (std::size_t i = 1; i < frames_.size(); ++i) {
-            const auto [n, step] = median_displacement(frames_[i - 1], frames_[i], true);
+            const auto [n, step] = median_displacement(in_both(frames_[i - 1], ends), frames_[i], true);
             if (n >= opt_.min_features && (!any || step < least)) {
                 least = step;
                 any = true;

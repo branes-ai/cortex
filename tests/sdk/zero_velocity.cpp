@@ -126,6 +126,32 @@ TEST_CASE("S8 does not take flow that differs between features for track noise",
     REQUIRE_FALSE(r.vision_still);
 }
 
+TEST_CASE("S8 measures the noise on the features it measures the motion on", "[sdk][msckf][s8]") {
+    // 12 features glide 0.3 px a frame, 1.5 px over the window. 30 others jitter
+    // by 1.8 px and are never in both the first and the last frame.
+    s8::Detector<T> d;
+    feed_gyro(d, 0.0, 0.0);
+    for (int f = 0; f <= 5; ++f) {
+        std::vector<branes::sdk::FrontendObservation<T>> obs(12);
+        for (std::size_t i = 0; i < obs.size(); ++i) {
+            obs[i].feature_id = i;
+            obs[i].u = 10.0 * static_cast<T>(i) + 0.3 * f;
+        }
+        for (std::size_t i = 0; f > 0 && i < 30; ++i) {
+            branes::sdk::FrontendObservation<T> o;
+            o.feature_id = 100 + i;
+            o.u = 10.0 * static_cast<T>(i) + ((static_cast<int>(i) + f) % 2 == 0 ? 0.9 : -0.9);
+            obs.push_back(o);
+        }
+        d.push_frame(obs);
+    }
+    const auto r = d.check();
+    REQUIRE(r.features == 12);
+    REQUIRE_THAT(r.noise_px, Catch::Matchers::WithinAbs(0.0, 1e-9));
+    REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(1.5, 1e-9));
+    REQUIRE_FALSE(r.vision_still);
+}
+
 TEST_CASE("S8 rejects a window too short to tell motion from noise", "[sdk][msckf][s8]") {
     for (const std::size_t frames : {std::size_t{0}, std::size_t{1}}) {
         s8::Options<T> opt;
