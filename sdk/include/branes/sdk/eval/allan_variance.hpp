@@ -19,11 +19,11 @@
 // So Allan variance answers, quantitatively: "are we running the filter on the
 // right Q?" — compare the measured N against `VioConfig::{gyro,accel}_noise_density`.
 //
-// Caveat: bias-instability and random-walk (large τ) want a long STATIC log; on
-// a moving sequence platform dynamics add low-frequency power that contaminates
-// large τ. The white-noise density (small τ) is broadband and largely
-// motion-independent, so it is usable even on a flight sequence — which is why
-// `white_noise_density` reads only the smallest averaging factors.
+// Caveat: all of this wants a STATIC log, and a long one for bias instability and
+// random walk (large τ). On a flight, motion and vibration contaminate every τ,
+// the smallest ones too: on EuRoC V1_01, `white_noise_density` reads 14–25× (gyro)
+// and 16–30× (accel) the static densities in the dataset's sensor.yaml. Do not set
+// the filter's Q from a flight.
 //
 // Non-overlapping estimator (Allan's original): simple and unbiased; the
 // overlapping variant uses more of the data but is not needed here. Header-only,
@@ -97,8 +97,9 @@ template <math::Scalar T>
 /// the filter's measurement noise needs (e.g. rad/s/√Hz for a gyro axis). In
 /// the white-noise region `σ_A(τ) = N/√τ`, so `σ_A(τ)·√τ = N` is constant there;
 /// estimate `N` by averaging `σ_A·√τ` over the smallest `n_small` octave
-/// averaging factors (the region least contaminated by bias instability or
-/// platform motion). Returns 0 if the series is too short.
+/// averaging factors (the region least contaminated by bias instability). Needs
+/// a static series: on a flight it reads far too high (see the caveat above).
+/// Returns 0 if the series is too short.
 template <math::Scalar T>
 [[nodiscard]] T white_noise_density(std::span<const T> x, T dt, std::size_t n_small = 4) {
     if (!(dt > T{0}))
