@@ -93,12 +93,15 @@ std::vector<Frame> run_scenario(Backend& backend, int accel_steps, bool oscillat
         if (step % 10 != 0)
             continue;
 
-        const auto ns = backend.current_state();
-        const auto& Rwi = ns.T_world_imu.rotation();
-        const auto pwi = ns.T_world_imu.translation();
+        // The features are seen from the true motion, not from the estimate: a
+        // stream made from a backend's own state feeds its rounding back into its
+        // next measurement, and in-state landmarks (S7) amplify that until two
+        // equal filters are 0.4 m apart.
+        const double tt = t + 0.005 - t0;
+        const DVec3 pwi{{oscillate ? 0.5 * (1.0 - std::cos(2.0 * tt)) : 0.5 * tt * tt, 0.0, 0.0}};
         std::vector<bs::FrontendObservation<T>> obs;
         for (std::size_t f = 0; f < kFeatures.size(); ++f) {
-            const DVec3 pc = Rwi.inverse() * (kFeatures[f] - pwi);  // identity extrinsics
+            const DVec3 pc = kFeatures[f] - pwi;  // identity attitude and extrinsics
             if (!(pc[2] > 0.0))
                 continue;
             bs::FrontendObservation<T> o;

@@ -12,8 +12,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace {
@@ -120,6 +122,33 @@ TEST_CASE("two-view SfM rejects gross outliers via RANSAC", "[sdk][sfm][two-view
     REQUIRE(r.inliers.size() <= n_clean + 2);
     REQUIRE(frob_diff(r.R_1_0, R_true) < 1e-3);
     REQUIRE(ld::dot(r.t_1_0_unit, t_unit_true) > 0.999);
+}
+
+TEST_CASE("epipolar_inliers keeps the consensus and drops the mismatches", "[sdk][sfm][two-view]") {
+    const Mat3 R = SO3::exp(Vec3{{0.02, 0.05, -0.03}}).matrix();
+    for (const T baseline : {0.3, 0.0}) {  // also with no baseline: pure rotation
+        std::vector<Vec2> x0, x1;
+        make_correspondences(R, Vec3{{baseline, 0.0, 0.0}}, x0, x1);
+        const std::size_t n = x0.size();
+        for (const std::size_t k : {std::size_t{3}, std::size_t{11}, std::size_t{17}}) {
+            x1[k][0] += 0.05;  // in both axes, so no single epipolar line hides it
+            x1[k][1] += 0.08;
+        }
+        const auto in = sfm::epipolar_inliers<T>(std::span<const Vec2>{x0}, std::span<const Vec2>{x1}, 0.002);
+        CAPTURE(baseline, in.size(), n);
+        // Every good match stays. With no baseline one E can also pass through
+        // a mismatch, so only the real baseline must drop all three.
+        for (std::size_t k = 0; k < n; ++k) {
+            const bool kept = std::find(in.begin(), in.end(), k) != in.end();
+            CAPTURE(k);
+            if (k != 3 && k != 11 && k != 17)
+                REQUIRE(kept);
+            else if (baseline > 0.0)
+                REQUIRE_FALSE(kept);
+        }
+    }
+    const std::vector<Vec2> few(7);
+    REQUIRE(sfm::epipolar_inliers<T>(std::span<const Vec2>{few}, std::span<const Vec2>{few}, 0.002).empty());
 }
 
 TEST_CASE("two-view SfM degrades gracefully on too few points", "[sdk][sfm][two-view]") {

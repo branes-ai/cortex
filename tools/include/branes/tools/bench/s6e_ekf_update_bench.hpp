@@ -202,16 +202,22 @@ struct S6eEkfUpdateBench {
 
         // δx against K·r = (P Hᵀ)·(S⁻¹ r), component by component. Two
         // backward-stable evaluations of δxᵢ differ by ε·κ(S) times that row's
-        // componentwise size Σⱼ |(P Hᵀ)ᵢⱼ|·|yⱼ| — not |K r|, which at the true
+        // componentwise size Σⱼ (|P| |H|ᵀ)ᵢⱼ·|yⱼ| — not |K r|, which at the true
         // state is a near-total cancellation of far larger terms (r ≈ 0, so
         // δx ≈ 1e-17). Every row's bound is at least ε_T·(the largest row): the
         // mixing noise a row of size 0 can still pick up. Value: the worst error
         // as a fraction of its own bound.
+        // |P| |H|ᵀ, not |P Hᵀ|: the position covariance the clones share meets
+        // rows of H that sum to zero, so P Hᵀ is itself a cancellation.
         std::vector<double> rows(n, 0.0);
         double big = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
-            for (std::size_t j = 0; j < y.rows; ++j)
-                rows[i] += std::abs(static_cast<double>(PHt(i, j))) * std::abs(static_cast<double>(y(j, 0)));
+            for (std::size_t j = 0; j < y.rows; ++j) {
+                double ph = 0.0;
+                for (std::size_t k = 0; k < n; ++k)
+                    ph += std::abs(static_cast<double>(P(i, k))) * std::abs(static_cast<double>(H(j, k)));
+                rows[i] += ph * std::abs(static_cast<double>(y(j, 0)));
+            }
             big = std::max(big, rows[i]);
         }
         const double eps_t = static_cast<double>(std::numeric_limits<T>::epsilon());

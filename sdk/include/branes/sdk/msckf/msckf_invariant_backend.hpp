@@ -77,6 +77,10 @@ public:
         /// tracks; low-parallax ones (a slow start) need up to ~20. 0 keeps
         /// the bare linear solve, which is over-confident on a slow start.
         std::size_t max_triangulation_iters = 20;
+        /// S5 parallax gate and S6 lens noise model, as in CameraUpdaterOptions
+        /// (0 / empty = off).
+        T min_parallax_deg = T{0};
+        std::vector<PixelNoise<T>> pixel_noise{};
         SO3 R_imu_cam{};   ///< camera↔IMU extrinsic rotation
         Vec3 p_imu_cam{};  ///< camera origin in the IMU frame
     };
@@ -255,16 +259,22 @@ public:
     /// cross-covariance), marginalize the feature (S6b), gate (S6d), EKF-update
     /// (S6e), and retract nav + clones in the right-invariant box-plus. Returns
     /// true iff the state was updated.
-    bool update(const InvariantTrack<T>& obs) {
+    bool update(const InvariantTrack<T>& track) {
         last_nis_ = NisSample<T>{};
-        if (obs.size() < 2 || clones_.empty())
+        if (track.size() < 2 || clones_.empty())
             return false;
+        InvariantTrack<T> obs = track;
+        for (auto& o : obs)
+            if (o.camera_index < cfg_.pixel_noise.size())
+                o.W = cfg_.pixel_noise[o.camera_index].whitener(o.xy);
         // Keep fixed projection extrinsics separate from "estimated calibration columns" fallback.
         // If calib_ is empty (calibration is disabled), we fall back to static non-estimable cfg_ parameters.
         const auto& active_cal = calib_.empty() ? std::vector<Calib>{{cfg_.R_imu_cam, cfg_.p_imu_cam}} : calib_;
         const bool estimate_cal = !calib_.empty();
 
         // S5_triangulation
+        if (cfg_.min_parallax_deg > T{0} && !sufficient_parallax(obs, active_cal))
+            return false;
         auto tri = triangulate_invariant<T>(clones_, obs, active_cal);
         if (!tri.ok || !refine_invariant_feature<T>(clones_, obs, tri.p_f, active_cal, cfg_.max_triangulation_iters))
             return false;
@@ -327,6 +337,19 @@ public:
     static constexpr std::size_t kCalibBlock = 6;
 
 private:
+    /// S5 parallax gate: the widest angle between the track's world-frame rays.
+    [[nodiscard]] bool sufficient_parallax(const InvariantTrack<T>& obs, const std::vector<Calib>& cal) const {
+        std::vector<Vec3> rays;
+        rays.reserve(obs.size());
+        for (const auto& o : obs) {
+            if (o.clone_index >= clones_.size() || o.camera_index >= cal.size())
+                return false;
+            const Vec3 d = (clones_[o.clone_index].R * cal[o.camera_index].R_imu_cam) * Vec3{{o.xy[0], o.xy[1], T{1}}};
+            rays.push_back(d * (T{1} / math::lie::detail::norm(d)));
+        }
+        return CameraUpdater<T>::has_sufficient_parallax(rays, cfg_.min_parallax_deg);
+    }
+
     /// S6a: scatter the clone-only H_x (2m × nc_calib) into the joint H (2m × dim),
     /// placing each clone/calib block at its joint offset; nav columns stay zero.
     template <class Measurement>

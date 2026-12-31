@@ -34,7 +34,7 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 | S6 | **msckf_update** | track + landmark → Jacobians H_f, H_x (S6a) → left null-space projection (S6b) → QR compression (S6c) → χ² gate (S6d) → EKF update and retraction (S6e) | FilterState, TrackDB, Landmark → FilterState, UpdateDiag | mourikis2007, §III-C–D; H at first estimates (li2013) | implemented | `sdk/include/branes/sdk/msckf/stages/s6_msckf_update.hpp` | `tests/tools/stage_bench_s6.cpp` “S6 benches: every fixture passes for every variant…” |
 | S9 | **marginalize** | the state → the state without its oldest clone (a principal submatrix of P), after fusing every track that touches it | FilterState, TrackDB → FilterState, TrackDB | mourikis2007, §III-E, window management | implemented | `sdk/include/branes/sdk/msckf/stages/s9_marginalization.hpp` | `tests/tools/stage_bench_s9_s10.cpp` “S9 policies remove the clone they name…” |
 | S8 | **zero_velocity** | IMU and image both at rest → the v = 0 and b_g = ω̄ pseudo-measurements; the frame adds no clone | FilterState, ImuSample, TrackDB → FilterState | geneva2020, zero-velocity update | implemented (optional) | `sdk/include/branes/sdk/msckf/stages/s8_zero_velocity.hpp` | `tests/sdk/zero_velocity.cpp` “S8 finds rest under vibration…” |
-| S7 | **slam_update** | long-lived features kept in the state as landmarks and updated every frame | FilterState, TrackDB → FilterState | geneva2020, SLAM features | missing (optional) | — | — |
+| S7 | **slam_update** | long-lived features kept in the state as landmarks and updated every frame | FilterState, TrackDB → FilterState | geneva2020, SLAM features | implemented (optional) | `sdk/include/branes/sdk/msckf/stages/s7_slam_features.hpp` | `tests/sdk/msckf_slam_features.cpp` “S7: delayed initialization uses the track's information exactly once…” |
 | S10 | **online_calib** | the state ⊕ camera↔IMU extrinsics, intrinsics and time offset, estimated with the rest | FilterState, CameraCalib → FilterState | geneva2020, online calibration | partial (optional) | `sdk/include/branes/sdk/msckf/stages/s10_online_calibration.hpp` | `tests/tools/stage_bench_s9_s10.cpp` “S10 bench: every fixture passes for every variant…” |
 
 ### Contracts
@@ -50,8 +50,6 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Pre:* consecutive frames; features detected inside the trackable band
 - *Post:* tracks inside the image; forward-backward error bounded; ended tracks released in id order
 - *Test:* `tests/sdk/msckf_stages.cpp` “S4_frontend ingests observations…”
-- *Deviates from the paper:* no RANSAC outlier rejection in the front end; the S6d gate carries it
-- *Deviates from the paper:* the shipped default churns (&gt;50% of new tracks lost on their first frame); the border margin is opt-in (#474, #574)
 
 **initialize** (S1a, Initialization)
 
@@ -88,7 +86,6 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Decision — an image time between two IMU samples:* the last sample held up to the image time; the rest of the interval integrated from the rate interpolated at the image time once the next sample arrives over hold the frame until the next sample arrives, then interpolate exactly (one IMU sample of latency). no added latency; the residual skew lives only on the partial interval before the image, zero on EuRoC, whose image and IMU stamps coincide (#616)
 - *Decision — the transition Φ:* the exact Jacobian of the shipped RK4 mean (#616) over first order, I + A·dt (#186 to #616), I + A·dt at the interval's mean input, a higher-order series of A·dt. a yaw leak is Φ disagreeing with the mean it propagates. #471 found the first-order Φ the least leaky because it sat closest to the one-sample Euler mean; against the RK4 mean it leaks 7× more than before (4.4e-6 per step at 2.5 ms, the S2 sweep). The RK4 mean has the preintegration form, which commutes with a rotation about gravity, so its exact Jacobian preserves the unobservable subspace to roundoff (tests/sdk/imu_interval.cpp, the S2 bench)
 - *Decision — the discrete process noise Q_d:* diagonal, σ²·dt per state over G·Q·Gᵀ with the θ–v–p correlations (geneva2020). #212's S2 probe found the full Q_d did not change the over-confidence (docs/pipeline/stages/s2-imu-propagation.mdx)
-- *Deviates from the paper:* no first-estimates Jacobians on Φ (FEJ, #606)
 
 **augment** (S3, State augmentation)
 
@@ -110,9 +107,8 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Test:* `tests/sdk/msckf_camera_update.cpp` “S6d gate line: the chi-square quantile by default…”
 - *Test:* `tests/tools/stage_bench_s6.cpp` “S6 update: no information along the unobservable directions…”
 - *Precision:* T6, T6e (msckf/stage_types.hpp) — S6e writes P: double on EuRoC (#532); the carried square-root factor holds in posit32
-- *Decision — the S6d gate line:* the χ²₁₋α(dof) quantile, α = 0.05 over 5 per dof (before #481). #481: it admits 1 − α of consistent inliers at every dof; the per-dof line admitted most 2σ-biased short tracks
+- *Decision — the S6d gate line:* the χ²₁₋α(dof) quantile, α = 0.01 over 5 per dof (before #481). #481: it admits 1 − α of consistent inliers at every dof; the per-dof line admitted most 2σ-biased short tracks. α = 0.05 once diverged on V2_03 at 14 and 15 clones; with the final version both are equal
 - *Decision — S6c compression:* none (the identity) over QR to n + 1 rows (geneva2020). one feature per update leaves 2m − 3 rows, fewer than the state dimension, so QR would not shrink it
-- *Deviates from the paper:* no first-estimates Jacobians on H (FEJ, #606); the yaw leak is S6 moving the mean (95–99%, #480)
 - *Deviates from the paper:* S6c compression is the identity (one feature per update leaves 2m − 3 rows)
 
 **marginalize** (S9, Marginalization)
@@ -126,6 +122,13 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Pre:* both the IMU and the image tests say rest
 - *Post:* never fires while moving faster than 0.05 m/s on EuRoC (a measurement, not a guarantee)
 - *Test:* `tests/sdk/zero_velocity.cpp` “S8 pseudo-measurements pull v to zero…”
+
+**slam_update** (S7, SLAM-feature update)
+
+- *Pre:* first-estimates Jacobians on: without them the landmarks drain the yaw σ
+- *Post:* delayed initialization uses the track's information exactly once; a landmark that slipped is dropped
+- *Test:* `tests/sdk/msckf_slam_features.cpp` “S7: a landmark whose track slipped is gated, then dropped…”
+- *Deviates from the paper:* global 3-parameter positions only; no anchored inverse depth
 
 **online_calib** (S10, Online calibration)
 
@@ -147,7 +150,7 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 | **NavSeed** | data | R, v, p, b_g, b_a, the time, and the prior P₀ in the filter's error convention | `sdk/include/branes/sdk/msckf/stages/s1_initialization.hpp` `seed_from_imu` | ✓ gravity sign and magnitude; ✓ P₀ symmetric positive-definite; ✓ P₀ states what the init window does and does not determine (tilt-bias correlation) |
 | **FilterState** | state | nav (θ, p, v, b_g, b_a: 15), clones (θ, p: 6 each), optional camera↔IMU extrinsics (6 per camera), the joint covariance P, and the error-state convention every Jacobian assumes | `sdk/include/branes/sdk/msckf/state.hpp` `State` | ✓ P symmetric; ✓ P positive semidefinite; ✓ R and every clone rotation ∈ SO(3); ✗ the layout and the error convention agree with every node's Jacobians |
 | **Landmark** | data | feature position p_f (world), the triangulation's parallax and conditioning | `sdk/include/branes/sdk/msckf/stages/s5_triangulation.hpp` `Result` | ✓ positive depth in every observing camera; ✓ normal-matrix condition number reported |
-| **UpdateDiag** | output | NIS, dof, the gate verdict, and where a rejected track stopped | `sdk/include/branes/sdk/msckf/stages/s6_msckf_update.hpp` `Result` | ✓ NIS ~ χ²(dof) over windows (bound χ²₁₋α(dof) per update, α = 0.05, from what **msckf_update** resolves: the S6d gate rejects above it, so a consistent filter loses α of its inliers and no more) |
+| **UpdateDiag** | output | NIS, dof, the gate verdict, and where a rejected track stopped | `sdk/include/branes/sdk/msckf/stages/s6_msckf_update.hpp` `Result` | ✓ NIS ~ χ²(dof) over windows (bound χ²₁₋α(dof) per update, α = 0.01, from what **msckf_update** resolves: the S6d gate rejects above it, so a consistent filter loses α of its inliers and no more) |
 
 - **ImageFrame** precision: integer pixels; no arithmetic-type choice
 - **NormalizedObs** precision: the narrowest edge that keeps sub-pixel accuracy; float holds (#532)
@@ -171,11 +174,13 @@ on image (20 Hz):
   seed_state  [when a seed is ready]  — then return
   propagate  — to the image time
   zero_velocity  [when at rest]  — then return; the frame adds no clone
-  msckf_update  for each track touching the oldest clone  [when window full]
-  marginalize  [when window full]
   augment
   triangulate  for each ended track (ascending id)
   msckf_update  for each ended track (ascending id)
+  slam_update  [when landmarks in the state were seen]  — every one of them in one update
+  slam_update  for each track that spans the window and is still seen  [when window full and a landmark slot is free]  — delayed initialization
+  msckf_update  for each other track touching the oldest clone  [when window full]
+  marginalize  [when window full]
 ```
 
 ## System invariants
@@ -185,13 +190,13 @@ on image (20 Hz):
 | NEES ≈ dim(state) against ground truth (consistency) | `sdk/include/branes/sdk/eval/nav_consistency.hpp` `nav_block_nees` | failing — the body-frame filter is over-confident on EuRoC (#212, #605) |
 | NIS ≈ dim(measurement) per update | `tests/sdk/consistency.cpp` “NEES/NIS flag over- and under-confidence…” | unknown |
 | innovations zero-mean and white | `tests/sdk/innovation_whiteness.cpp` “i.i.d. N(0,1) innovations read as zero-mean and white…” | unknown |
-| no information gained along global yaw and translation (the 4-D unobservable space) | `tests/tools/observability_ledger.cpp` “Observability ledger: on the synthetic world the leak is yaw…” | failing — the yaw leak (#480); fixed structurally by FEJ (#606) or the R-IEKF (#608) |
-| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | failing — with one truth, S2 integrating both samples (#616) and the tilt–bias seed prior (#609), median NIS 1.00: fails 1 (2 of 66 at 1 px, MH_03 and MH_04, the same draws as the R-IEKF: moving starts' velocity seeds, not the tilt), passes 2 (0.36× vs 0.64×; 0.25× vs 0.58×), fails 3 (yaw σ ratio 0.152: the S6 yaw leak, #480) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — median 2.8× OpenVINS mono (#595) |
+| no information gained along global yaw and translation (the 4-D unobservable space) | `tests/tools/observability_ledger.cpp` “Observability ledger: on the synthetic world the leak is yaw…” | holds — the yaw leak (#480) is closed by first-estimates Jacobians (#606): V1_01 1.9e11 → 3.3e-10 rad⁻² |
+| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | failing — median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.13× vs 0.27×; 0.09× vs 0.25×), passes 3 (0.815) |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.05× OpenVINS mono, worst 1.5× (V1_02, V1_03); translation RPE 1.15×; rotation RPE 1.27° vs 1.07° |
 
 ## Gap report
 
-What `pipeline_graph.py gaps` reports for this spec (20 items):
+What `pipeline_graph.py gaps` reports for this spec (15 items):
 
 - edge 'ImageFrame': no validator for "t increasing and inside the IMU span"
 - edge 'ImageFrame': no validator for "the image matches the calibration's resolution"
@@ -199,17 +204,12 @@ What `pipeline_graph.py gaps` reports for this spec (20 items):
 - edge 'TrackDB': no validator for "every observation's clone time is a live clone, or the observation is purged"
 - edge 'FilterState': no validator for "the layout and the error convention agree with every node's Jacobians"
 - edge 'FilterState': deviates from the paper: error convention R = R̂·Exp(δθ) (body-frame right perturbation); OpenVINS uses a left quaternion error. Legitimate if consistent everywhere.
-- node 'track': deviates from the paper: no RANSAC outlier rejection in the front end; the S6d gate carries it
-- node 'track': deviates from the paper: the shipped default churns (&gt;50% of new tracks lost on their first frame); the border margin is opt-in (#474, #574)
 - node 'initialize': deviates from the paper: the dynamic path is excitation-limited on EuRoC and has open SfM defects (#254, #499–#501)
 - node 'seed_state': deviates from the paper: the S1 bench seeds the mean with the isotropic P₀: its windows carry no duration for the #609 prior, which tests/sdk/tilt_bias_prior.cpp checks
-- node 'propagate': deviates from the paper: no first-estimates Jacobians on Φ (FEJ, #606)
-- node 'msckf_update': deviates from the paper: no first-estimates Jacobians on H (FEJ, #606); the yaw leak is S6 moving the mean (95–99%, #480)
 - node 'msckf_update': deviates from the paper: S6c compression is the identity (one feature per update leaves 2m − 3 rows)
-- node 'slam_update' (S7): not implemented
+- node 'slam_update': deviates from the paper: global 3-parameter positions only; no anchored inverse depth
 - node 'online_calib' (S10): partially implemented
 - node 'online_calib': deviates from the paper: extrinsics only (VioConfig::estimate_extrinsics, off by default); no intrinsics; no time offset (#332)
 - system invariant 'nees': failing — the body-frame filter is over-confident on EuRoC (#212, #605)
-- system invariant 'gauge': failing — the yaw leak (#480); fixed structurally by FEJ (#606) or the R-IEKF (#608)
-- system invariant 'consistency_gate': failing — with one truth, S2 integrating both samples (#616) and the tilt–bias seed prior (#609), median NIS 1.00: fails 1 (2 of 66 at 1 px, MH_03 and MH_04, the same draws as the R-IEKF: moving starts' velocity seeds, not the tilt), passes 2 (0.36× vs 0.64×; 0.25× vs 0.58×), fails 3 (yaw σ ratio 0.152: the S6 yaw leak, #480)
-- system invariant 'accuracy': failing — median 2.8× OpenVINS mono (#595)
+- system invariant 'consistency_gate': failing — median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.13× vs 0.27×; 0.09× vs 0.25×), passes 3 (0.815)
+- system invariant 'accuracy': failing — ATE median 1.05× OpenVINS mono, worst 1.5× (V1_02, V1_03); translation RPE 1.15×; rotation RPE 1.27° vs 1.07°

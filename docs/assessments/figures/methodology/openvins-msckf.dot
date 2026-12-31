@@ -22,7 +22,7 @@ digraph "openvins-msckf" {
   "n:msckf_update" [label="S6  msckf_update", shape=box, style="filled,rounded", fillcolor="#d9f2e3", color="#4a5568"];
   "n:marginalize" [label="S9  marginalize", shape=box, style="filled,rounded", fillcolor="#d9f2e3", color="#4a5568"];
   "n:zero_velocity" [label="S8  zero_velocity", shape=box, style="filled,dashed,rounded", fillcolor="#d9f2e3", color="#4a5568"];
-  "n:slam_update" [label="S7  slam_update", shape=box, style="filled,dashed,rounded", fillcolor="#f9d6d5", color="#4a5568"];
+  "n:slam_update" [label="S7  slam_update", shape=box, style="filled,dashed,rounded", fillcolor="#d9f2e3", color="#4a5568"];
   "n:online_calib" [label="S10  online_calib", shape=box, style="filled,dashed,rounded", fillcolor="#fff1c2", color="#4a5568"];
   "e:ImageFrame" -> "n:sensor_model";
   "e:CameraCalib" -> "n:sensor_model";

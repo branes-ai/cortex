@@ -12,8 +12,8 @@ schema: branes.pipeline/1
 name: euroc-consistency-gate
 title: EuRoC Consistency Gate
 summary: >-
-  For each sequence, track-noise level S, seed and R (matched to S, or the
-  filter's default): fit a smooth truth through the ground truth, synthesize
+  For each sequence, track-noise level S, seed and R (matched to S, or a wide
+  4.6 px): fit a smooth truth through the ground truth, synthesize
   the IMU and the feature tracks from it with known noise, run the backend
   under test, score its trajectory and pose consistency against that truth;
   then judge the grid. Every backend runs with the same S6d gate.
@@ -104,8 +104,8 @@ edges:
     invariants:
       - text: "noise-free, each observation is the exact projection of its landmark"
         check: {file: tests/tools/ideal_tracks.cpp, case: "ideal tracks are projections of fixed landmarks"}
-      - text: "the added noise is N(0, (S/fx)²) per axis in normalized coordinates and nothing else"
-        check: {file: tests/tools/ideal_tracks.cpp, case: "ideal tracks can draw the noise in normalized coordinates"}
+      - text: "the added noise is N(0, S²) per axis in the image and nothing else; the filter takes it through the lens itself"
+        check: {file: tests/tools/ideal_tracks.cpp, case: "ideal tracks add the noise and only the noise"}
 
   - id: Estimate
     contents: the backend's trajectory (TUM) and per-frame pose covariance in its own error convention
@@ -181,13 +181,12 @@ nodes:
     tests:
       - {file: tests/tools/ideal_tracks.cpp, case: "ideal tracks are projections of fixed landmarks"}
       - {file: tests/tools/ideal_tracks.cpp, case: "ideal tracks add the noise and only the noise"}
-      - {file: tests/tools/ideal_tracks.cpp, case: "ideal tracks can draw the noise in normalized coordinates"}
     status: implemented
 
   - id: run_filter
     stage: G4
     title: Run the backend under test
-    does: the IMU and the tracks → the estimate, with R matched to S or the default, Q from NoiseModel, and the shipped χ² gate for every backend
+    does: the IMU and the tracks → the estimate, with R matched to S or 4.6 px, Q from NoiseModel, and the shipped χ² gate for every backend
     reads: [ImuStream, TrackStream, NoiseModel]
     writes: [Estimate]
     source: {ref: barshalom2001, where: "a filter told the true noise is consistent"}
@@ -221,7 +220,7 @@ nodes:
   - id: verdict
     stage: G6
     title: Judge the grid
-    does: every run's score → the three conditions (no divergence, matched beats default, no yaw collapse) and the gate's verdict
+    does: every run's score → the three conditions (no divergence, matched beats the wide R, no yaw collapse) and the gate's verdict
     reads: [Score]
     writes: [GateVerdict]
     source: {ref: barshalom2001, where: "consistency tests over Monte-Carlo runs"}

@@ -67,7 +67,7 @@ guarantees it under numeric error); `x⁺` retracted **on-manifold** (`R ⊞ δ�
 | **Signature** | `update(x⁻, P⁻, {feature tracks}) → (x⁺, P⁺)` |
 | **Pre** | triangulated `p_f` valid (S5), ≥ 2 observations per track; `S` well-conditioned (Cholesky succeeds) |
 | **Master post-conditions** | **NEES ≈ dim(state)** · **NIS ≈ dof** · **innovations white** — the three globals; S6 is where they are won or lost |
-| **cortex** | `msckf/camera_updater.hpp` (update), `features/msckf_nullspace.hpp` (null-space), `msckf/covariance.hpp` (Joseph + gating), per-track FEJ toggle |
+| **cortex** | `msckf/camera_updater.hpp` (update), `features/msckf_nullspace.hpp` (null-space), `msckf/covariance.hpp` (Joseph + gating), `VioConfig::first_estimate_jacobians` |
 
 ## Metrics
 
@@ -154,19 +154,30 @@ The **NIS** readout in the [3-D viewer](../../vio/scene3d.mdx) is this stage's h
 live: it is the per-update χ² of S6d. When it climbs past 1 while the covariance
 ellipsoid stays small, S6's post-conditions are being violated.
 
-<Aside type="tip" title="Status — algebra measured-consistent; over-confidence is upstream of S6">
-  The S6 **algebra is measured-consistent**, not merely plausible: on a
-  self-consistent `(P, R)` scene the shipped update returns **NIS/dof = 1.00** with
-  machine-zero null-space residuals and PSD-preserving Joseph updates. The defect
-  behind the #212 over-confidence is therefore **not** the S6 math but **what `R`
-  and `P⁻` contain entering `S`** — which points back to
-  [S2 process noise](../overview.mdx) and
-  [S0](s0-sensor-models.mdx) /
-  [S10](s10-online-calibration.mdx) unmodeled calibration. Notably,
-  the S6a **FEJ** fix — the prime textbook suspect — was implemented and **refuted
-  by measurement**. **Not yet instrumented here:** the analytic-vs-numeric Jacobian
-  check and FEJ-divergence telemetry (the current updater linearizes at the live
-  poses). The full diagnostic chain is on
-  [Consistency Analysis](../consistency-analysis.mdx); the live decomposition
-  on [Engineering Status](../engineering-status.mdx).
+## Two faults the algebra checks could not see
+
+The probe above feeds the update inputs that match its assumptions, so it can only
+show that the algebra is right. Both faults were in the assumptions
+([Closing the Gap](../../benchmarks/openvins-parity.mdx)).
+
+**The Jacobians were taken at a moving point.** Without FEJ, each update moves the
+clones and the next `H` is taken at the moved ones, so together they claim
+information about yaw. The clones now keep their first estimates (`Clone::R_first`,
+`p_first`), `H` is taken there, and the residual at the current estimate. On V1_01 the
+spurious yaw information fell from 1.9e11 to 3.3e-10 rad⁻².
+
+**The noise was not isotropic.** `R = σ²I` holds in the image, not in the undistorted
+coordinates the filter works in: the lens stretches a pixel of noise by up to 1.9×
+near EuRoC's image edge. Each residual and its Jacobian rows are now multiplied by the
+distortion's Jacobian (`PixelNoise::whitener`), after which one `R` is right for every
+feature. NIS per dof of edge tracks: 1.36 before, 1.00 after.
+
+`R` itself went from 4.6 px to 1 px, and the gate from α = 0.05 to 0.01.
+
+<Aside type="tip" title="Status — consistent on matched noise">
+  With FEJ and the lens weighting the filter keeps its yaw uncertainty, and told the
+  true noise it does better than told a wider one. An earlier version of this page
+  called FEJ "refuted by measurement". That measurement was of an FEJ that propagated
+  one first estimate forever; see
+  [why it failed](../../benchmarks/openvins-parity.mdx#s2-s3-and-s6-yaw-information-from-nowhere).
 </Aside>

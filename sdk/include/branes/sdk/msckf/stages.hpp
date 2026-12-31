@@ -19,8 +19,7 @@
 //   S9_marginalization      stages/s9_marginalization.hpp      state → state − clone
 //   S10_online_calibration  stages/s10_online_calibration.hpp  state → state + calibration states
 //
-// S7 (SLAM features) is not implemented in cortex; it gets a stage header when
-// it is.
+//   S7_slam_features        stages/s7_slam_features.hpp        state → state ± in-state landmarks
 //
 // Header-only, C++20.
 
@@ -35,6 +34,7 @@
 #include <branes/sdk/msckf/stages/s4_frontend.hpp>
 #include <branes/sdk/msckf/stages/s5_triangulation.hpp>
 #include <branes/sdk/msckf/stages/s6_msckf_update.hpp>
+#include <branes/sdk/msckf/stages/s7_slam_features.hpp>
 #include <branes/sdk/msckf/stages/s8_zero_velocity.hpp>
 #include <branes/sdk/msckf/stages/s9_marginalization.hpp>
 

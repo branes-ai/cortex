@@ -25,35 +25,40 @@
 #define BRANES_SDK_MSCKF_STAGES_S4_FRONTEND_HPP
 
 #include <branes/cv/fast.hpp>
+#include <branes/cv/histogram.hpp>
 #include <branes/cv/image.hpp>
 #include <branes/cv/klt.hpp>
 #include <branes/cv/pyramid.hpp>
 #include <branes/sdk/msckf/camera_updater.hpp>
 #include <branes/sdk/msckf/state.hpp>
+#include <branes/sdk/sfm/two_view.hpp>
 #include <branes/sdk/vio_backend.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace branes::sdk {
 
 /// Front-end tuning. Defaults target a ~480p grayscale stream.
 struct FrontendParams {
-    int pyramid_levels = 3;
+    int pyramid_levels = 5;              ///< a fast rotation moves features tens of pixels a frame
     double fast_threshold = 20.0;        ///< FAST-9 contrast threshold
     std::size_t target_features = 150;   ///< re-detect when tracked count drops below
     double min_feature_distance = 15.0;  ///< px; suppress detections near existing tracks
     /// S4 forward-backward gate: re-track each survivor back to the previous frame
     /// and drop it if the round-trip error exceeds this (px). Rejects tracks that
     /// drifted to a confidently-wrong location before they reach the backend.
-    /// **Default 0 (disabled)**: enabling it (e.g. ~1 px) doubles the KLT cost and
-    /// should be validated end-to-end before being turned on.
-    double fb_max_residual = 0.0;
+    /// Costs a second KLT pass. Without it and the epipolar check, 10–52% of the
+    /// tracks on EuRoC are more than 3 px off ground truth; with both, 1–6%.
+    /// 0 disables it.
+    double fb_max_residual = 1.0;
     /// S4 detection margin (#474): seed only corners the KLT can place a template
     /// for on every pyramid level (`cv::klt_trackable`). FAST finds corners up to
     /// 3 px from the edge, but the coarsest level needs about (hw + 1)·2^(levels−1)
@@ -63,7 +68,15 @@ struct FrontendParams {
     /// V2_03 (a tie on MH_05) with the body-frame filter, for reasons still open
     /// (#574), so it stays opt-in until that is understood.
     bool detect_trackable_only = false;
-    cv::KltParams klt{};
+    /// Equalize each frame's histogram before tracking and detecting, so an
+    /// exposure change does not read as motion or as lost contrast.
+    bool equalize = false;
+    /// S4 epipolar RANSAC (geneva2020, visual tracking): drop a track whose
+    /// frame-to-frame motion is more than this many pixels (Sampson distance)
+    /// from the essential matrix most tracks agree on. Works on undistorted
+    /// points, so it needs the camera's `unproject`; 0 disables it.
+    double ransac_threshold_px = 1.0;
+    cv::KltParams klt{.window_half = 7};
 };
 
 }  // namespace branes::sdk
@@ -89,11 +102,12 @@ struct FrontendState {
 };
 
 struct TrackDiagnostics {
-    std::size_t tracks_in = 0;    ///< live tracks entering the frame
-    std::size_t klt_lost = 0;     ///< lost or out of bounds in forward KLT
-    std::size_t fb_rejected = 0;  ///< failed the forward-backward gate (when enabled)
-    std::size_t detected = 0;     ///< new tracks from FAST replenishment
-    std::size_t tracks_out = 0;   ///< live tracks after the frame (= observations)
+    std::size_t tracks_in = 0;        ///< live tracks entering the frame
+    std::size_t klt_lost = 0;         ///< lost or out of bounds in forward KLT
+    std::size_t fb_rejected = 0;      ///< failed the forward-backward gate (when enabled)
+    std::size_t detected = 0;         ///< new tracks from FAST replenishment
+    std::size_t tracks_out = 0;       ///< live tracks after the frame (= observations)
+    std::size_t ransac_rejected = 0;  ///< off the consensus epipolar geometry (when enabled)
 };
 
 template <math::Scalar T>
@@ -133,17 +147,60 @@ inline std::size_t detect_new(FrontendState& st, const cv::Pyramid<Pixel>& pyr, 
     }
     return added;
 }
+
+// Keep only the tracks consistent with the epipolar geometry most of them agree
+// on. `from[i]` is kept[i]'s position in the previous frame. With fewer than
+// `kMinTracks` tracks, or no consensus of half of them, nothing is dropped: the
+// geometry is not known well enough to accuse a track. A pure rotation leaves E
+// undetermined, but every correct track still satisfies the E that is drawn.
+template <class Camera>
+std::size_t reject_off_epipolar(std::vector<FrontendTrack>& kept,
+                                const std::vector<cv::KeyPoint>& from,
+                                double threshold_px,
+                                const Camera& camera) {
+    constexpr std::size_t kMinTracks = 16;
+    const std::size_t n = kept.size();
+    if (n < kMinTracks)
+        return 0;
+    using C = std::remove_cvref_t<decltype(camera.fx())>;
+    std::vector<sfm::Vec2<double>> a(n), b(n);
+    const auto normalized = [&](float x, float y) {
+        const auto r = camera.unproject({static_cast<C>(x), static_cast<C>(y)});
+        return sfm::Vec2<double>{{static_cast<double>(r[0] / r[2]), static_cast<double>(r[1] / r[2])}};
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        a[i] = normalized(from[i].x, from[i].y);
+        b[i] = normalized(kept[i].x, kept[i].y);
+    }
+    const auto in = sfm::epipolar_inliers<double>(a, b, threshold_px / static_cast<double>(camera.fx()));
+    if (2 * in.size() < n)
+        return 0;
+    std::vector<FrontendTrack> out;
+    out.reserve(in.size());
+    for (const std::size_t i : in)
+        out.push_back(kept[i]);
+    kept = std::move(out);
+    return n - in.size();
+}
 }  // namespace detail
 
+/// The `unproject` of a caller without a camera model: no epipolar RANSAC.
+struct NoCamera {};
+
 /// Track the live features into `image`, replenish with new FAST detections,
-/// and return one observation per surviving track.
-template <math::Scalar T>
-TrackResult<T> track(FrontendState& st, cv::Image<const Pixel> image, const FrontendParams& fe) {
+/// and return one observation per surviving track. `camera` is camera 0's model
+/// (`unproject({u, v})` → bearing, and `fx()`), which the epipolar RANSAC needs.
+template <math::Scalar T, class Camera = NoCamera>
+TrackResult<T>
+track(FrontendState& st, cv::Image<const Pixel> image, const FrontendParams& fe, const Camera& camera = {}) {
     TrackResult<T> out;
     out.diag.tracks_in = st.tracks.size();
     // At least one level, so level(0) is always valid even if a caller sets a
     // non-positive pyramid_levels.
-    cv::Pyramid<Pixel> next(image, std::max(1, fe.pyramid_levels));
+    cv::OwnedImage<Pixel> equalized;
+    if (fe.equalize)
+        equalized = cv::equalize_histogram(image);
+    cv::Pyramid<Pixel> next(fe.equalize ? std::as_const(equalized).view() : image, std::max(1, fe.pyramid_levels));
 
     if (st.have_prev && !st.tracks.empty()) {
         std::vector<cv::KeyPoint> pts;
@@ -165,7 +222,9 @@ TrackResult<T> track(FrontendState& st, cv::Image<const Pixel> image, const Fron
         const double fb2 = fe.fb_max_residual * fe.fb_max_residual;
 
         std::vector<FrontendTrack> kept;
+        std::vector<cv::KeyPoint> from;  // each kept track's previous position
         kept.reserve(st.tracks.size());
+        from.reserve(st.tracks.size());
         for (std::size_t i = 0; i < res.size(); ++i) {
             if (res[i].status != cv::TrackStatus::Tracked) {
                 ++out.diag.klt_lost;
@@ -187,7 +246,11 @@ TrackResult<T> track(FrontendState& st, cv::Image<const Pixel> image, const Fron
             t.x = res[i].x;
             t.y = res[i].y;
             kept.push_back(t);
+            from.push_back(pts[i]);
         }
+        if constexpr (!std::is_same_v<Camera, NoCamera>)
+            if (fe.ransac_threshold_px > 0.0)
+                out.diag.ransac_rejected = detail::reject_off_epipolar(kept, from, fe.ransac_threshold_px, camera);
         st.tracks = std::move(kept);
     }
 

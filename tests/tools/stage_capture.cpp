@@ -41,6 +41,7 @@ Backend make_backend(bool prefer_dynamic_init = false) {
     cal.extrinsics.p_imu_cam = w.p_imu_cam;
     Backend be(std::vector<Backend::CameraCalibration>{cal});
     sdk::VioConfig cfg;
+    cfg.max_slam_landmarks = 0;  // S7 has no stage tap
     cfg.prefer_dynamic_init = prefer_dynamic_init;
     be.initialize(cfg);
     return be;

@@ -164,15 +164,18 @@ p′ = p + vΔt + ½gΔt² + R·Δp, which a rotation about gravity commutes wit
 exact Jacobian, and it preserves the whole unobservable subspace, yaw included, to roundoff
 (`tests/sdk/imu_interval.cpp` checks it against finite differences).
 
-<Aside type="tip" title="Status — covariance cleared; mean fixed in #616">
-  S2 is **not** a primary source of the #212 over-confidence. The diagonal-`Q`
-  simplification is real but costs &lt;1% of position-σ over a frame, every
-  structural invariant passes, and propagation-only NEES is consistent at the
-  shipped noise. This also **sharpens** the
-  [Consistency Analysis](../consistency-analysis.mdx) finding that "Q×10 helps
-  on EuRoC": that is *compensating inflation* widening `P` to mask the structural
-  error elsewhere — not evidence that propagation is genuinely under-noised.
-  Outstanding (correctness, not consistency): add the dropped `Q_d` position and
-  v–p cross terms. Full decomposition on
-  [Engineering Status](../engineering-status.mdx).
+## First estimates in Φ
+
+Φ depends on the poses at the two ends of the step. An update moves the pose the next
+step starts from, so consecutive Φ no longer chain, and the yaw direction they leave
+unobservable drifts. With `VioConfig::first_estimate_jacobians` (on by default) Φ is
+taken at the estimates that propagation first gave for the two ends; the mean still
+starts from the updated state. What that is worth, and why an earlier attempt failed:
+[Closing the Gap](../../benchmarks/openvins-parity.mdx#s2-s3-and-s6-yaw-information-from-nowhere).
+
+<Aside type="tip" title="Status — at parity">
+  The mean integrates both samples of the interval (#616), Φ is its exact Jacobian,
+  and it is taken at first estimates. Leaving the off-diagonal terms out of `Q_d`
+  costs under 1% of the position σ over a frame; that is a deviation from the
+  published form, and it is kept.
 </Aside>

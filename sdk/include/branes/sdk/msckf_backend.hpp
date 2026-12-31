@@ -137,6 +137,10 @@ public:
         // S10 calibration-uncertainty term: deg → rad, folded into R by the updater.
         constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
         uopts.calib_rot_sigma = static_cast<T>(config.calib_ext_rot_sigma_deg * kDegToRad);
+        if (config.noise_through_distortion)
+            for (const auto& c : cameras_)
+                if constexpr (requires { c.intrinsics.radtan(); })
+                    uopts.pixel_noise.push_back({c.intrinsics.radtan(), c.intrinsics.fy() / c.intrinsics.fx()});
         updater_ = msckf::CameraUpdater<T>(extrinsics_of(cameras_), uopts);
 
         // The dynamic init's SfM gates, from the track noise in camera 0's
@@ -286,7 +290,7 @@ public:
 
         // S6 + S9: keep the window bounded — update with, then marginalize, the
         // oldest clone(s) before adding the new one.
-        while (state_.clones.size() >= max_clones_)
+        while (!config_.update_after_clone && state_.clones.size() >= max_clones_)
             marginalize_oldest();
 
         // S3: clone the (now frame-time) pose into the window.
@@ -308,6 +312,15 @@ public:
         // filter (ascending id) and drop them.
         for (const std::uint64_t id : ingest.ended)
             update_and_erase(id);
+
+        // S7: the in-state landmarks seen in this frame.
+        if (!state_.landmarks.empty())
+            update_landmarks();
+
+        // The window, this frame included, reached its size: use the tracks
+        // through its oldest clone, then drop that clone.
+        while (config_.update_after_clone && state_.clones.size() >= max_clones_)
+            marginalize_oldest();
     }
 
     [[nodiscard]] NavState<T> current_state() const override {
@@ -316,6 +329,11 @@ public:
         ns.T_world_imu = math::lie::SE3<T>(state_.R, state_.p);
         ns.velocity_world = Vec3<T>{{state_.v[0], state_.v[1], state_.v[2]}};
         return ns;
+    }
+
+    /// Camera `i`'s projection model, for the front end's epipolar check.
+    [[nodiscard]] const Camera& camera_model(std::size_t i) const {
+        return cameras_.at(i).intrinsics;
     }
 
     /// Whether initialization has completed (gravity/bias resolved).
@@ -524,6 +542,7 @@ private:
     /// calibration block survives re-seeding. Inert when the flag is off.
     [[nodiscard]] msckf::State<T, Cov> fresh_state() const {
         msckf::State<T, Cov> s(kInitialSigma());
+        s.fej = config_.first_estimate_jacobians;
         if (config_.estimate_extrinsics && !cameras_.empty()) {
             using Calib = typename msckf::State<T, Cov>::CalibState;
             std::vector<Calib> init;
@@ -863,14 +882,56 @@ private:
             const auto upd = update(track);
             if (before)
                 stage_tap_->on_s6(*before, updater_, id, track, upd, state_);
-            if (upd.nis.valid) {  // record the innovation NIS even if it was gated out
-                nis_.add(static_cast<double>(upd.nis.value), static_cast<int>(upd.nis.dof));
-                innov_.add(static_cast<double>(upd.nis.innov_sum), upd.nis.dof);
-            }
+            record_nis(upd.nis);  // even if it was gated out
             if (update_observer_)
                 update_observer_(state_, track, upd.nis, upd.accepted(), cov_before);
         }
         tracks_.erase(it);
+    }
+
+    // S7: move feature `id` into the state if its track spans the window. True
+    // when the track was consumed.
+    bool promote_to_landmark(std::uint64_t id) {
+        namespace s7 = msckf::stages::s7_slam_features;
+        if (!config_.first_estimate_jacobians || config_.max_slam_landmarks <= 0 ||
+            state_.landmarks.size() >= static_cast<std::size_t>(config_.max_slam_landmarks))
+            return false;
+        const auto it = tracks_.find(id);
+        if (it == tracks_.end())
+            return false;
+        const auto track = msckf::stages::s4_frontend::assemble(it->second, state_);
+        if (track.observations.size() < state_.clones.size() || state_.clones.size() < max_clones_)
+            return false;
+        const auto r = s7::initialize(state_, updater_, id, track);
+        if (!r.added)
+            return false;
+        record_nis(r.nis);
+        tracks_.erase(it);
+        return true;
+    }
+
+    // S7: take this frame's observations of the landmarks out of the track
+    // table, drop the landmarks that were not seen, and update with the rest.
+    void update_landmarks() {
+        namespace s7 = msckf::stages::s7_slam_features;
+        std::vector<s7::Observation<T>> obs;
+        (void)s7::marginalize_unseen(state_, [&](std::uint64_t id) { return tracks_.contains(id); });
+        for (const auto& l : state_.landmarks) {
+            const auto it = tracks_.find(l.id);
+            for (const auto& rec : it->second)
+                obs.push_back({l.id, rec.camera_id, rec.xy});
+            tracks_.erase(it);
+        }
+        const auto r = s7::update(state_, updater_, std::span<const s7::Observation<T>>{obs});
+        for (const auto& n : r.nis)
+            record_nis(n);
+    }
+
+    void record_nis(const msckf::NisSample<T>& n) {
+        if (!n.valid)
+            return;
+        nis_.add(static_cast<double>(n.value), static_cast<int>(n.dof));
+        innov_.add(static_cast<double>(n.innov_sum), n.dof);
     }
 
     // S6 then S9: update with every feature observed at the oldest clone (so its
@@ -879,8 +940,12 @@ private:
         if (state_.clones.empty())
             return;
         const double old_time = state_.clones.front().timestamp;
+        // S7: a track that spans the whole window and is still seen becomes a
+        // landmark, while there is room; the others are spent on their one
+        // MSCKF update. Deciding before the updates keeps the order by id.
         for (const std::uint64_t id : msckf::stages::s9_marginalization::tracks_touching(tracks_, old_time))
-            update_and_erase(id);
+            if (!promote_to_landmark(id))
+                update_and_erase(id);
         if (wants(msckf::TapStage::S9_marginalization)) {
             const auto before = state_;
             const auto d = marginalize(0);

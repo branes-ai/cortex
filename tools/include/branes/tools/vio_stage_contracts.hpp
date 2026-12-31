@@ -181,16 +181,18 @@ inline const StageInfo kS6{
 inline const StageInfo kS7{"S7",
                            "SLAM-feature update (in-state landmarks)",
                            "features kept in-state (3 or 1 params), updated by reprojection without marginalization",
-                           {"feature stochastically initialized into the state with correct cross-covariance"},
+                           {"feature initialized into the state with correct cross-covariance (delayed initialization)",
+                            "first-estimates Jacobians on: without them S7 collapses the yaw sigma"},
                            {"in-state feature P blocks stay PSD and correlated with the poses that see them",
                             "pruning a SLAM feature = info-preserving Schur complement"},
                            {{"feature-init cross-covariance error", "—", "stochastic init, not independent injection"},
                             {"in-state landmark NEES", "—", "the landmark estimate is consistent with its covariance"},
                             {"long-track drift reduction", "m", "persistent landmarks bound drift vs pure-MSCKF"}},
                            {"slam_feat_nees.csv"},
-                           "sdk/features/representations.hpp",
+                           "sdk/msckf/stages/s7_slam_features.hpp",
                            "scaffold",
-                           ""};
+                           "stages::s7_slam_features::initialize(state, updater, id, track) → update(state, updater, "
+                           "observations) → marginalize_unseen(state, seen)"};
 
 // ── S8  Zero-velocity update (optional) ────────────────────────────────────
 inline const StageInfo kS8{

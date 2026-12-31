@@ -83,4 +83,8 @@ a real, fully-correlated filter covariance, not just the synthetic one.
   is consistent by construction. (This is also a pre-condition for
   [S9 marginalization](s9-marginalization.mdx) being correct — a
   marginal extracted from a wrongly-augmented covariance would already be wrong.)
+
+  The new clone also keeps the pose it was created with (`Clone::R_first`,
+  `p_first`): the first estimate at which S6 takes every later Jacobian. See
+  [Closing the Gap](../../benchmarks/openvins-parity.mdx#s2-s3-and-s6-yaw-information-from-nowhere).
 </Aside>

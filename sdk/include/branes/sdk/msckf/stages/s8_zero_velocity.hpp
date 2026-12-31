@@ -22,8 +22,14 @@
 //   of 0.010 rad/s;
 // - the image's, the median feature displacement over 0.25 s. It sees a
 //   translation, which moves the features, but a pure rotation moves them as
-//   well, and the IMU's test rejects that.
-// On the 11 EuRoC sequences the pair fired at none of the 24,353 frames whose
+//   well, and the IMU's test rejects that. Track noise displaces a feature as
+//   much over one frame as over five, while motion adds up, so the one-frame
+//   median is taken out in quadrature. It is measured about the displacement the
+//   features share, which is motion, even one that reverses every frame, and is
+//   the smallest of the window's. Without that, 1 px of noise (1.7 px of
+//   median displacement) hid every rest, and the free velocity diverged.
+// On the 11 EuRoC sequences the pair, before the noise was taken out (#600),
+// fired at none of the 24,353 frames whose
 // ground truth moves faster than 0.05 m/s, and at 47–78 % of the frames at
 // rest: a measurement on those runs, not a guarantee.
 //
@@ -41,7 +47,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -52,10 +60,14 @@ struct Options {
     std::size_t imu_samples = 50;     ///< the IMU test's window (0.25 s at 200 Hz)
     std::size_t gyro_lowpass = 10;    ///< block length of the low-pass (50 ms: 20 Hz)
     T max_rate_variation = T(0.008);  ///< rad/s: at rest on EuRoC 0.001–0.005, moving ≥ 0.010
-    std::size_t frames = 5;           ///< the disparity is measured over this many frames back (0.25 s at 20 Hz)
+    std::size_t frames = 5;           ///< the disparity is over this many frames back, ≥ 2 (0.25 s at 20 Hz)
     T max_disparity_px = T{1};        ///< median feature displacement over those frames, pixels
-    std::size_t min_features = 10;    ///< features seen in both frames, else no visual verdict (not still)
-    T velocity_sigma = T(0.01);       ///< m/s: σ of the v = 0 pseudo-measurement, per axis
+    /// Scatter per frame above which the tracks give no verdict, pixels: track
+    /// noise of 1 px scatters by 1.7, so more than this is motion (flow that
+    /// differs between features, as when moving along the optical axis).
+    T max_noise_px = T{2};
+    std::size_t min_features = 10;  ///< features seen in both frames, else no visual verdict (not still)
+    T velocity_sigma = T(0.01);     ///< m/s: σ of the v = 0 pseudo-measurement, per axis
 };
 
 /// What the detector saw.
@@ -65,7 +77,8 @@ struct Diagnostics {
     bool imu_still = false;
     bool vision_still = false;
     T rate_variation = T{0};   ///< rad/s
-    T disparity_px = T{0};     ///< median, pixels
+    T disparity_px = T{0};     ///< median over `frames`, less the noise, pixels
+    T noise_px = T{0};         ///< what the track noise alone displaces in one frame (median)
     std::size_t features = 0;  ///< features the disparity is the median of
 };
 
@@ -76,7 +89,10 @@ class Detector {
 public:
     using Vec3 = math::lie::detail::Vec<T, 3>;
 
-    explicit Detector(const Options<T>& opt = {}) : opt_(opt) {}
+    explicit Detector(const Options<T>& opt = {}) : opt_(opt) {
+        if (opt_.frames < 2)  // over one frame, motion and track noise look the same
+            throw std::invalid_argument("s8_zero_velocity::Detector: frames must be at least 2");
+    }
 
     void reset() {
         gyro_.clear();
@@ -109,29 +125,13 @@ public:
             d.imu_still = d.rate_variation <= opt_.max_rate_variation;
         }
         if (frames_.size() == opt_.frames + 1) {
-            std::vector<T> disp;
-            const auto& a = frames_.front();
-            const auto& b = frames_.back();
-            std::size_t i = 0, j = 0;
-            while (i < a.size() && j < b.size()) {
-                if (a[i].first < b[j].first) {
-                    ++i;
-                } else if (b[j].first < a[i].first) {
-                    ++j;
-                } else {
-                    const T du = b[j].second.first - a[i].second.first;
-                    const T dv = b[j].second.second - a[i].second.second;
-                    disp.push_back(math::lie::detail::sqrt_(du * du + dv * dv));
-                    ++i;
-                    ++j;
-                }
-            }
-            d.features = disp.size();
-            if (d.features >= opt_.min_features) {
-                const auto mid = disp.begin() + static_cast<std::ptrdiff_t>(disp.size() / 2);
-                std::nth_element(disp.begin(), mid, disp.end());
-                d.disparity_px = *mid;
-                d.vision_still = d.disparity_px <= opt_.max_disparity_px;
+            const auto [n, across] = median_displacement(frames_.front(), frames_.back());
+            d.features = n;
+            if (n >= opt_.min_features) {
+                d.noise_px = track_noise();
+                const T part = std::min(d.noise_px, across);  // the noise's share of the displacement
+                d.disparity_px = math::lie::detail::sqrt_(across * across - part * part);
+                d.vision_still = d.noise_px <= opt_.max_noise_px && d.disparity_px <= opt_.max_disparity_px;
             }
         }
         d.still = d.imu_still && d.vision_still;
@@ -151,6 +151,71 @@ public:
     }
 
 private:
+    using Frame = std::vector<std::pair<std::uint64_t, std::pair<T, T>>>;  ///< sorted by feature id
+
+    [[nodiscard]] static T median(std::vector<T> x) {
+        const auto mid = x.begin() + static_cast<std::ptrdiff_t>(x.size() / 2);
+        std::nth_element(x.begin(), mid, x.end());
+        return *mid;
+    }
+
+    /// How many features two frames share, and their median displacement (px),
+    /// optionally about the component-wise median of all displacements.
+    [[nodiscard]] static std::pair<std::size_t, T>
+    median_displacement(const Frame& a, const Frame& b, bool about_common = false) {
+        std::vector<T> du, dv;
+        std::size_t i = 0, j = 0;
+        while (i < a.size() && j < b.size()) {
+            if (a[i].first < b[j].first) {
+                ++i;
+            } else if (b[j].first < a[i].first) {
+                ++j;
+            } else {
+                du.push_back(b[j].second.first - a[i].second.first);
+                dv.push_back(b[j].second.second - a[i].second.second);
+                ++i;
+                ++j;
+            }
+        }
+        if (du.empty())
+            return {0, T{0}};
+        const T cu = about_common ? median(du) : T{0}, cv = about_common ? median(dv) : T{0};
+        std::vector<T> disp(du.size());
+        for (std::size_t k = 0; k < du.size(); ++k)
+            disp[k] = math::lie::detail::sqrt_((du[k] - cu) * (du[k] - cu) + (dv[k] - cv) * (dv[k] - cv));
+        const std::size_t count = disp.size();  // before the move: MSVC evaluates the braces out of order
+        return {count, median(std::move(disp))};
+    }
+
+    /// The entries of `a` whose feature is also in `b`.
+    [[nodiscard]] static Frame in_both(const Frame& a, const Frame& b) {
+        Frame out;
+        std::set_intersection(
+            a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(out), [](const auto& x, const auto& y) {
+                return x.first < y.first;
+            });
+        return out;
+    }
+
+    /// The smallest one-frame median displacement in the window, about the
+    /// displacement all features share: that one is motion, not noise. The
+    /// smallest, since a motion that has just begun is only in the last frames.
+    /// Only over the features in the first and the last frame, whose displacement
+    /// it is taken from; without enough of them it is 0, which subtracts nothing.
+    [[nodiscard]] T track_noise() const {
+        bool any = false;
+        T least = T{0};
+        const Frame ends = in_both(frames_.front(), frames_.back());
+        for (std::size_t i = 1; i < frames_.size(); ++i) {
+            const auto [n, step] = median_displacement(in_both(frames_[i - 1], ends), frames_[i], true);
+            if (n >= opt_.min_features && (!any || step < least)) {
+                least = step;
+                any = true;
+            }
+        }
+        return least;
+    }
+
     /// The std (max over axes) of the means of consecutive blocks of
     /// `gyro_lowpass` samples: how much the rate varies below the low-pass.
     [[nodiscard]] T rate_variation() const {

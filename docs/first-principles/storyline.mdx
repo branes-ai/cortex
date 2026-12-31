@@ -126,8 +126,8 @@ Each candidate cause got a measurement. The method is described on
 | Gross calibration or time-sync bias | Innovation mean −0.013σ | Refuted |
 | Non-white innovations | After a deterministic update order, MH_05 innovations are white | Partly an artifact |
 | **Yaw null-space leak (body-frame EKF)** | ‖H·N‖ is 2e-16 at a consistent point and **0.147** at σ = 2 cm, growing with σ (0.028 → 0.462); the translation leak is exactly 0 (<Issue id={337} />). On real V2_03 the mean leak is 0.39, nonzero on every update. S6's projection adds none at its own linearization point (<Issue id={457} />); S2 leaks 2.4e-6 per 5 ms step | **Confirmed as a mechanism.** Attributed in the row below: the S6 update moving the mean carries 95–99%, S2 1–5%, S3 none |
-| FEJ, measurement-only | Attitude NEES 993 → 1336 (V1_01); MH_05 → 107,544 and 20.9 m (<Issue id={339} />) | **Refuted** |
-| FEJ, full | V1_01 → 2281 m; MH_05 → 11 km | **Refuted** as implemented: partial FEJ mixes a first-estimate H with a current-estimate P |
+| FEJ, measurement-only | Attitude NEES 993 → 1336 (V1_01); MH_05 → 107,544 and 20.9 m (<Issue id={339} />) | **Refuted** as implemented; see Chapter 8 |
+| FEJ, full | V1_01 → 2281 m; MH_05 → 11 km | **Refuted** as implemented: one first estimate of the IMU state was propagated forever; see Chapter 8 |
 | Unmodeled calibration, as an isotropic R term | NIS 14.7 → 1.41, but NEES 140 → **3074** and ATE → 4.74 m | Refuted as the fix: it cures the symptom and worsens the state |
 | Online spatial extrinsics (S10) | V2_03 NEES 140 → 110; NIS unchanged; ATE never better (<Issue id={332} />) | Cleared as the driver |
 | Time offset t_d | not implemented | **Open** |
@@ -392,6 +392,29 @@ the ground truth for the whole run and claimed 0.05° (roll/pitch ANEES 2,981,
   from a dynamic seed, and #609 blamed its tilt. Measured, the seed's tilt was 0.14° off; its
   speed was 0.05 m/s against the truth's 0.42. The divergence is the dynamic alignment's velocity
   and scale, not this seed's tilt.
+
+## Chapter 8. Defects that hid each other
+
+cortex scored 2.6× OpenVINS mono on EuRoC, and most of the cures in this story had been tried
+and refuted one at a time. Several defects made up the gap, and each measurement had been made with
+the others in place.
+
+- **The front end passed on lost features as tracked:** up to half of them on the fast sequences.
+  An `R` of 4.6 px, for tracks that measure 0.3–0.8 px, kept them from wrecking the filter. A
+  tighter `R` alone improved the median from 2.6× to 1.59× and sent V2_03 off by 1 km, and better
+  tracks alone gained little.
+- **FEJ was right and its implementation wrong.** It propagated a single first estimate of the IMU
+  state. With one per clone the spurious yaw information on V1_01 falls from 1.9e11 to 3.3e-10.
+- **`R` was isotropic in the wrong coordinates.** The lens stretches a pixel of noise up to 1.9×.
+  The gate's bench had met this stretch (<Issue id={613} />) and drew its noise to suit the
+  filter, so the fault stayed.
+- **A cure became the next defect.** A 1° parallax gate stopped a divergence on MH_03 and
+  caused eleven on the gate's draws. Once the other faults were fixed it had nothing left to cure.
+- **Noise hid every rest from S8**, which no real sequence showed.
+
+The lesson: score a stage on its own output against the truth, and when a cause is refuted, write
+down what else was broken at the time. The full account is
+[Closing the Gap to OpenVINS](../benchmarks/openvins-parity.mdx).
 
 ## What finishes the story
 

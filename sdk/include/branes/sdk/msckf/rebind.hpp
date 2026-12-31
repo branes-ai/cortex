@@ -112,7 +112,14 @@ template <math::Scalar U, math::Scalar T, class Cov>
         out.calib.push_back({rebind<U>(c.R_imu_cam), rebind<U>(c.p_imu_cam)});
     out.clones.reserve(s.clones.size());
     for (const auto& c : s.clones)
-        out.clones.push_back({rebind<U>(c.R), rebind<U>(c.p), c.timestamp});
+        out.clones.push_back(
+            {rebind<U>(c.R), rebind<U>(c.p), c.timestamp, c.has_first, rebind<U>(c.R_first), rebind<U>(c.p_first)});
+    out.landmarks.reserve(s.landmarks.size());
+    for (const auto& l : s.landmarks)
+        out.landmarks.push_back({l.id, rebind<U>(l.p), rebind<U>(l.p_first), l.gated});
+    out.fej = s.fej;
+    out.has_nav_first = s.has_nav_first;
+    out.nav_first = {rebind<U>(s.nav_first.R), rebind<U>(s.nav_first.p), rebind<U>(s.nav_first.v)};
     out.cov = rebind<U>(s.cov);
     return out;
 }
@@ -133,6 +140,15 @@ template <math::Scalar U, math::Scalar T>
     out.max_triangulation_iters = o.max_triangulation_iters;
     out.min_parallax_deg = scalar_cast<U>(o.min_parallax_deg);
     out.calib_rot_sigma = scalar_cast<U>(o.calib_rot_sigma);
+    for (const auto& n : o.pixel_noise) {
+        const auto& d = n.distortion;
+        out.pixel_noise.push_back({{scalar_cast<U>(d.k1),
+                                    scalar_cast<U>(d.k2),
+                                    scalar_cast<U>(d.p1),
+                                    scalar_cast<U>(d.p2),
+                                    scalar_cast<U>(d.k3)},
+                                   scalar_cast<U>(n.aspect)});
+    }
     return out;
 }
 

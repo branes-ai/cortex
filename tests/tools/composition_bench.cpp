@@ -58,7 +58,9 @@ Backend make_backend() {
     cal.extrinsics.R_imu_cam = world().R_imu_cam;
     cal.extrinsics.p_imu_cam = world().p_imu_cam;
     Backend be(std::vector<Backend::CameraCalibration>{cal});
-    be.initialize(sdk::VioConfig{});
+    sdk::VioConfig cfg;
+    cfg.max_slam_landmarks = 0;  // S7 has no stage tap
+    be.initialize(cfg);
     return be;
 }
 

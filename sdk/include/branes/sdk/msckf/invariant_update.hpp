@@ -25,6 +25,7 @@
 #include <branes/sdk/features/msckf_nullspace.hpp>
 #include <branes/sdk/msckf/dense.hpp>
 
+#include <array>
 #include <cstddef>
 #include <span>
 #include <utility>
@@ -48,6 +49,9 @@ struct InvariantObs {
     std::size_t clone_index = 0;
     std::size_t camera_index = 0;
     branes::math::lie::detail::Vec<T, 2> xy{};
+    /// Row-major 2×2 scaling of the residual and its Jacobians that makes the
+    /// observation's noise isotropic (`PixelNoise::whitener`); identity = it is.
+    std::array<T, 4> W{T{1}, T{0}, T{0}, T{1}};
 };
 
 /// Camera↔IMU extrinsic calibration state.
@@ -186,11 +190,16 @@ template <math::Scalar T>
             return M;  // ok stays false
 
         const T inv = T{1} / y[2];
-        branes::math::lie::detail::Mat<T, 2, 3> dh{};
-        dh(0, 0) = inv;
-        dh(0, 2) = -y[0] * inv * inv;
-        dh(1, 1) = inv;
-        dh(1, 2) = -y[1] * inv * inv;
+        const auto& W = obs[i].W;
+        const T hx = y[0] * inv, hy = y[1] * inv;
+        branes::math::lie::detail::Mat<T, 2, 3> dh{};  // W·∂h/∂y
+        dh(0, 0) = W[0] * inv;
+        dh(0, 1) = W[1] * inv;
+        dh(0, 2) = -(W[0] * hx + W[1] * hy) * inv;
+        dh(1, 0) = W[2] * inv;
+        dh(1, 1) = W[3] * inv;
+        dh(1, 2) = -(W[2] * hx + W[3] * hy) * inv;
+        const T ex = obs[i].xy[0] - hx, ey = obs[i].xy[1] - hy;
 
         const branes::math::lie::detail::Mat<T, 2, 3> dhRct = dh * Rct;  // ∂h/∂p_f = dh·R_cᵀ
         const branes::math::lie::detail::Mat<T, 2, 3> Hphi =
@@ -209,7 +218,7 @@ template <math::Scalar T>
             estimate_calib && !calib.empty() ? (6 * clones.size() + 6 * obs[i].camera_index) : 0;
 
         for (std::size_t a = 0; a < 2; ++a) {
-            M.r[row + a] = obs[i].xy[a] - y[a] * inv;
+            M.r[row + a] = W[2 * a] * ex + W[2 * a + 1] * ey;
             for (std::size_t b = 0; b < 3; ++b) {
                 M.H_f[(row + a) * 3 + b] = dhRct(a, b);             // feature
                 M.H_x[(row + a) * n + off + b] = Hphi(a, b);        // φ_c

@@ -86,7 +86,7 @@ struct S4FrontendBench {
     };
 
     [[nodiscard]] static std::vector<Variant> variants() {
-        return {{"shipped", "stages::s4_frontend::track with the params as given (FB gate off)"},
+        return {{"shipped", "stages::s4_frontend::track with the params as given"},
                 {"fb_gate_1px", "the forward-backward gate at 1 px"},
                 {"klt_window_7", "a 15x15 KLT window (half 7)"},
                 {"trackable_detect", "detection skips the KLT border band (#474)"}};
@@ -113,6 +113,8 @@ struct S4FrontendBench {
                  {"klt_min_eigenvalue", p.klt.min_eigenvalue}}}};
         if (p.detect_trackable_only)  // written only when on, so older fixtures stay byte-identical
             j["params"]["detect_trackable_only"] = true;
+        if (p.klt.clip_window)  // likewise
+            j["params"]["klt_clip_window"] = true;
         return j;
     }
     template <class T>
@@ -132,6 +134,7 @@ struct S4FrontendBench {
         in.params.klt.residual_eps = p.at("klt_residual_eps").get<double>();
         in.params.klt.min_eigenvalue = p.at("klt_min_eigenvalue").get<double>();
         in.params.detect_trackable_only = p.value("detect_trackable_only", false);
+        in.params.klt.clip_window = p.value("klt_clip_window", false);  // fixtures from before it existed
         return in;
     }
     template <class T>
@@ -322,6 +325,7 @@ struct S4FrontendBench {
         in.params.pyramid_levels = 1;  // corners well inside every KLT window bound
         const auto first = run<double>(Input<double>{{in.frames.front()}, in.params, in.window}, kShipped);
         Output<double> want;
+        want.fb_gate = in.params.fb_max_residual;
         want.frames = {first.frames[0], first.frames[0], first.frames[0]};
         const std::size_t n = first.frames[0].size();
         want.diag = {first.diag[0], {n, 0, 0, 0, n}, {n, 0, 0, 0, n}};

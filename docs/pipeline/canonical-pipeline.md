@@ -138,12 +138,13 @@ sequence, and a stage bench calls one in isolation. The stage names carry the tr
 | S4_frontend | frame observations → tracks, ended tracks | `s4_frontend.hpp` |
 | S5_triangulation | track → feature position | `s5_triangulation.hpp` |
 | S6a_jacobians … S6e_ekf_update | track → updated state, one entry point per sub-step | `s6_msckf_update.hpp` |
+| S7_slam_features | long tracks → landmarks in the state, updated every frame | `s7_slam_features.hpp` |
 | S8_zero_velocity | IMU + frames at rest → `v = 0`, `b_g = ω̄` pseudo-measurements | `s8_zero_velocity.hpp` |
 | S9_marginalization | state → state − clone | `s9_marginalization.hpp` |
 | S10_online_calibration | state → state + camera↔IMU extrinsic states (6/camera, optional) | `s10_online_calibration.hpp` |
 
 S6c_compression is the identity in cortex today (one feature per update leaves 2m − 3 rows), kept
-as an explicit slot for a compressing variant. S7 is not implemented in cortex.
+as an explicit slot for a compressing variant. S7 has no stage tap yet.
 
 ---
 
@@ -392,7 +393,7 @@ residual distribution, track-length histogram, parallax distribution.
   the backend should use (vs the assumed pixel σ).
 
 **cortex.** Frontend in `vio_estimator.hpp:162` (`FrontendParams`, KLT in `tests/cv/klt_tracker.cpp`).
-**Candidate divergence:** confirm forward-backward + RANSAC are both active and that the pixel σ
+**Was a divergence, now closed** (both gates ship): confirm forward-backward + RANSAC are both active and that the pixel σ
 fed to S6 matches the *measured* track noise from the sensitivity sweep (not an optimistic constant).
 
 ---
@@ -531,8 +532,9 @@ poses that see them; feature initialization into the state must use **stochastic
 cross-covariance), the same contract as S3. Pruning/marginalizing a SLAM feature = Schur
 complement, info-preserving.
 
-**cortex.** `features/representations.hpp` defines the parameterizations; not the current focus —
-the running filter is pure-MSCKF. Listed for pipeline completeness.
+**cortex.** `msckf/stages/s7_slam_features.hpp`, on by default in the MSCKF backend
+(`VioConfig::max_slam_landmarks` = 50, global 3-parameter positions, delayed initialization). It
+needs first-estimates Jacobians. The R-IEKF has none.
 
 ---
 
@@ -547,9 +549,9 @@ must not false-positive during slow motion (would inject a wrong `v=0` constrain
 **cortex.** `msckf/stages/s8_zero_velocity.hpp` (#600), on by default
 (`VioConfig::zero_velocity_update`). The detector requires both the IMU's test (the gyro rate
 variation below a 20 Hz low-pass, ≤ 0.008 rad/s over 0.25 s) and the image's (median feature
-displacement over 5 frames ≤ 1 px). At rest the backend applies `v = 0` (σ 0.01 m/s) each frame,
+displacement over 5 frames, less what they scatter in one frame about their common motion, ≤ 1 px). At rest the backend applies `v = 0` (σ 0.01 m/s) each frame,
 `b_g = ω̄` (σ 0.001 rad/s) once per 0.25 s IMU window, and adds no clone. On the 11 EuRoC sequences
-it fired at none of the 24,353 frames whose ground truth moves faster than 0.05 m/s, and at
+the #600 version, before the noise was subtracted, fired at none of the 24,353 frames whose ground truth moves faster than 0.05 m/s, and at
 47–78 % of the frames at rest; that is a measurement on those runs, not a guarantee. The ROC and static-drift probes listed
 above are not yet written.
 

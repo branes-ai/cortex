@@ -100,13 +100,14 @@ struct S5TriangulationBench {
         for (const auto& o : in.track.observations)
             obs.push_back(json::array({o.clone_index, o.camera_index, pack(o.xy[0]), pack(o.xy[1])}));
         const auto& op = in.options;
+        json options{{"normalized_sigma", pack(op.normalized_sigma)},
+                     {"min_parallax_deg", pack(op.min_parallax_deg)},
+                     {"max_triangulation_iters", op.max_triangulation_iters}};
+        pack_pixel_noise(options, op);
         return json{{"state", pack(in.state)},
                     {"extrinsics",
                      {{"R_imu_cam", pack(in.extrinsics.R_imu_cam)}, {"p_imu_cam", pack(in.extrinsics.p_imu_cam)}}},
-                    {"options",
-                     {{"normalized_sigma", pack(op.normalized_sigma)},
-                      {"min_parallax_deg", pack(op.min_parallax_deg)},
-                      {"max_triangulation_iters", op.max_triangulation_iters}}},
+                    {"options", options},
                     {"observations", obs}};
     }
     template <class T>
@@ -119,6 +120,7 @@ struct S5TriangulationBench {
         in.options.normalized_sigma = unpack_scalar<T>(op.at("normalized_sigma"));
         in.options.min_parallax_deg = unpack_scalar<T>(op.at("min_parallax_deg"));
         in.options.max_triangulation_iters = op.at("max_triangulation_iters").get<std::size_t>();
+        unpack_pixel_noise(op, in.options);
         for (const auto& o : j.at("observations")) {
             const auto ci = o.at(0).get<std::size_t>();
             if (ci >= in.state.clones.size())

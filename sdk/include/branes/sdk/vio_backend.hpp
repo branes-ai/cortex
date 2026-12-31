@@ -49,17 +49,30 @@ struct VioConfig {
     /// bias (V1_01, 0.55 m/s²) inside 3σ. 0 restores the isotropic P₀.
     double accel_bias_prior_sigma = 0.2;
     /// Visual measurement σ in normalized image coordinates — the MSCKF camera
-    /// update's R. Default matches the updater's historical hardcoded value.
-    double camera_noise_normalized = 1.0e-2;
+    /// update's R. The default is 1 px at EuRoC's focal length (458 px); the
+    /// front end's inliers measure 0.3–0.8 px against ground truth. The 4.6 px
+    /// used before (0.01) hid the KLT's outliers and cost most of the accuracy.
+    /// A camera with another focal length needs 1/f here.
+    double camera_noise_normalized = 2.18e-3;
+    /// The camera noise is isotropic in pixels, not in the undistorted
+    /// coordinates the filter works in: weight each observation by the lens
+    /// distortion's Jacobian. Off, features near the edge of a barrel-distorted
+    /// image are trusted up to 1.9x (in σ, EuRoC) more than they deserve.
+    bool noise_through_distortion = true;
     /// S5 parallax gate: reject a triangulation whose maximum inter-view parallax
-    /// is below this many degrees (degenerate depth — see the S5 probe). Default 0
-    /// = disabled; ~2–5° trades feature coverage for depth quality and must be
-    /// validated end-to-end before being turned on (docs/pipeline/canonical-pipeline.md).
+    /// is below this many degrees (degenerate depth — see the S5 probe). Off (0):
+    /// a gate drops every track of a slow start, so the filter runs on the IMU
+    /// alone until the motion is fast, and first-estimates Jacobians do not
+    /// survive the correction that follows. At 1° 11 of the 66 matched
+    /// consistency-gate runs diverged.
     double min_parallax_deg = 0.0;
     /// S6d χ² gate significance: a feature track is rejected when its
     /// Mahalanobis distance is above the χ²₁₋α quantile for its residual
     /// dimension, so a consistent inlier passes with probability 1 − α (#481).
-    double gate_alpha = 0.05;
+    /// At 0.05 and an honest R, a state slightly off rejects the good tracks that
+    /// would correct it and never recovers (EuRoC V2_03 at 14 and 15 clones);
+    /// at 0.01 it converges at every window from 10 to 15.
+    double gate_alpha = 0.01;
     /// Use the original fixed gate, γ ≤ 5 per residual dimension, instead of the
     /// χ² quantile. For comparison runs only: it admits most 2σ-biased short
     /// tracks (#481).
@@ -84,6 +97,23 @@ struct VioConfig {
     double calib_ext_trans_prior_mm = 10.0;  ///< extrinsic-translation prior σ (mm)
     int num_cameras = 1;                     ///< 1 = mono, 2 = stereo
     int max_clones = 11;                     ///< MSCKF sliding-window length
+    /// First-estimates Jacobians: linearize S2 and S6 (and S7) at each state's
+    /// first estimate, so the updates give no spurious information along global
+    /// yaw and position (State::fej).
+    bool first_estimate_jacobians = true;
+    /// Clone the frame, use its features, then drop the oldest clone. Off, the
+    /// oldest clone and its features are used up before the new frame is
+    /// cloned, so the pose reported at a frame lacks what its tracks through
+    /// that frame say, and a landmark is initialized a frame late.
+    bool update_after_clone = true;
+    /// S7: how many long-lived features to keep in the state. A track that
+    /// spans the whole clone window and is still seen moves into the state
+    /// instead of being spent on one MSCKF update. 0 = pure MSCKF. Needs
+    /// `first_estimate_jacobians`: a landmark is updated every frame, so
+    /// without them it collects spurious yaw information every frame (the yaw
+    /// σ fell to 1% of its value on matched noise). With them off, no landmark
+    /// is created, whatever this says.
+    int max_slam_landmarks = 50;
     /// Skip the stationary-window static init and bootstrap from the dynamic
     /// visual-inertial alignment instead. For a known moving start (the drone
     /// is already in motion at the first sample) the static check would only
@@ -93,8 +123,8 @@ struct VioConfig {
     bool prefer_dynamic_init = false;
     /// Feature-track noise (pixels, per image coordinate) that the dynamic
     /// init's SfM window gates its RANSAC on (#500). Converted to normalized
-    /// units through camera 0's focal length. Unlike `camera_noise_normalized`
-    /// (the filter's R, about 4.6 px on EuRoC) this is the KLT noise itself.
+    /// units through camera 0's focal length. Kept apart from
+    /// `camera_noise_normalized`, the filter's R, which is in normalized units.
     double init_track_sigma_px = 1.0;
     /// S8: while the IMU and the image both say the platform is at rest, apply
     /// a v = 0 pseudo-measurement each frame, and a gyro-bias one per 0.25 s IMU

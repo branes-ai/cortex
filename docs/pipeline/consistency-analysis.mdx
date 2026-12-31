@@ -117,6 +117,12 @@ Jacobians (FEJ) / OC-EKF** as the fix.
 
 ## What the FEJ experiment then revealed
 
+<Aside type="note" title="Later: the experiment was wrong, not FEJ">
+  This section is kept as it was concluded at the time. The FEJ tested here propagated
+  one first estimate of the IMU state forever. With one per clone it closes the yaw
+  leak, and it ships. See [Closing the Gap to OpenVINS](../benchmarks/openvins-parity.mdx#s2-s3-and-s6-yaw-information-from-nowhere).
+</Aside>
+
 <Aside type="caution" title="The plot twist — and why measurement beats reasoning">
   FEJ was the textbook fix the whiteness test implied, so it was implemented
   (propagation- and update-side) with telemetry confirming it engaged. **NEES did

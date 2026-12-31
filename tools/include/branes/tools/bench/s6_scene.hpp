@@ -83,14 +83,16 @@ template <class T>
 
 template <class T>
 [[nodiscard]] json encode_options(const Options<T>& o) {
-    return json{{"normalized_sigma", pack(o.normalized_sigma)},
-                {"gate_rule", o.gate_rule == sdk::msckf::GateRule::per_dof ? "per_dof" : "chi2_quantile"},
-                {"gate_alpha", pack_num(o.gate_alpha)},
-                {"chi2_per_dof", pack(o.chi2_per_dof)},
-                {"enable_gating", o.enable_gating},
-                {"max_triangulation_iters", o.max_triangulation_iters},
-                {"min_parallax_deg", pack(o.min_parallax_deg)},
-                {"calib_rot_sigma", pack(o.calib_rot_sigma)}};
+    json j{{"normalized_sigma", pack(o.normalized_sigma)},
+           {"gate_rule", o.gate_rule == sdk::msckf::GateRule::per_dof ? "per_dof" : "chi2_quantile"},
+           {"gate_alpha", pack_num(o.gate_alpha)},
+           {"chi2_per_dof", pack(o.chi2_per_dof)},
+           {"enable_gating", o.enable_gating},
+           {"max_triangulation_iters", o.max_triangulation_iters},
+           {"min_parallax_deg", pack(o.min_parallax_deg)},
+           {"calib_rot_sigma", pack(o.calib_rot_sigma)}};
+    pack_pixel_noise(j, o);
+    return j;
 }
 template <class T>
 [[nodiscard]] Options<T> decode_options(const json& j) {
@@ -109,6 +111,7 @@ template <class T>
     o.max_triangulation_iters = j.at("max_triangulation_iters").get<std::size_t>();
     o.min_parallax_deg = unpack_scalar<T>(j.at("min_parallax_deg"));
     o.calib_rot_sigma = unpack_scalar<T>(j.at("calib_rot_sigma"));
+    unpack_pixel_noise(j, o);
     return o;
 }
 
@@ -168,15 +171,15 @@ template <class T>
     };
     for (std::size_t i = 0; i < 3; ++i)
         n(St::kPos + i, i) = T{1};
-    put(St::kTheta, 3, s.R.inverse() * z);
-    put(St::kPos, 3, zx(s.p));
-    put(St::kVel, 3, zx(s.v));
+    put(St::kTheta, 3, s.lin_R().inverse() * z);
+    put(St::kPos, 3, zx(s.lin_p()));
+    put(St::kVel, 3, zx(s.lin_v()));
     for (std::size_t c = 0; c < s.clones.size(); ++c) {
         const std::size_t off = s.clone_offset(c);
         for (std::size_t i = 0; i < 3; ++i)
             n(off + 3 + i, i) = T{1};
-        put(off, 3, s.clones[c].R.inverse() * z);
-        put(off + 3, 3, zx(s.clones[c].p));
+        put(off, 3, s.clones[c].lin_R().inverse() * z);
+        put(off + 3, 3, zx(s.clones[c].lin_p()));
     }
     return n;
 }

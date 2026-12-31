@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -78,6 +79,88 @@ TEST_CASE("S8 does not fire on a constant-velocity glide", "[sdk][msckf][s8]") {
     REQUIRE_FALSE(r.vision_still);
     REQUIRE_FALSE(r.still);
     REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(10.0, 0.5));
+}
+
+TEST_CASE("S8 does not take a motion shared by all features for track noise", "[sdk][msckf][s8]") {
+    // Both move 2 px over the window and 2 px in one frame, as noise would: a
+    // motion that starts in the last frame, and one that reverses every frame.
+    // Only what the features do not share is noise.
+    for (const bool alternating : {false, true}) {
+        s8::Detector<T> d;
+        feed_gyro(d, 0.0, 0.0);
+        for (int f = 0; f <= 5; ++f) {
+            std::vector<branes::sdk::FrontendObservation<T>> obs(30);
+            for (std::size_t i = 0; i < obs.size(); ++i) {
+                obs[i].feature_id = i;
+                obs[i].u = 10.0 * static_cast<T>(i) + ((alternating ? f % 2 == 1 : f == 5) ? 2.0 : 0.0);
+            }
+            d.push_frame(obs);
+        }
+        const auto r = d.check();
+        INFO("alternating " << alternating << ", noise " << r.noise_px);
+        REQUIRE(r.imu_still);
+        REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(2.0, 1e-9));
+        REQUIRE_FALSE(r.still);
+    }
+}
+
+TEST_CASE("S8 does not take flow that differs between features for track noise", "[sdk][msckf][s8]") {
+    // Back and forth along the optical axis: the flow is radial, so its median
+    // over the features is zero and all of it is scatter, 10 px a frame.
+    const T scale[] = {1.0, 1.1, 0.9, 1.1, 0.9, 1.02};
+    const T dir[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    s8::Detector<T> d;
+    feed_gyro(d, 0.0, 0.0);
+    for (const T k : scale) {
+        std::vector<branes::sdk::FrontendObservation<T>> obs(12);
+        for (std::size_t i = 0; i < obs.size(); ++i) {
+            const T radius = (90.0 + 10.0 * static_cast<T>(i / 4)) * k;
+            obs[i].feature_id = i;
+            obs[i].u = 320.0 + radius * dir[i % 4][0];
+            obs[i].v = 240.0 + radius * dir[i % 4][1];
+        }
+        d.push_frame(obs);
+    }
+    const auto r = d.check();
+    REQUIRE(r.imu_still);
+    REQUIRE_FALSE(r.vision_still);
+}
+
+TEST_CASE("S8 measures the noise on the features it measures the motion on", "[sdk][msckf][s8]") {
+    // 12 features glide 0.3 px a frame, 1.5 px over the window. In every pair of
+    // frames at least 30 others jitter by 1.8 px, but none of those is in both the
+    // first and the last frame: half end before the last, half start after the first.
+    s8::Detector<T> d;
+    feed_gyro(d, 0.0, 0.0);
+    for (int f = 0; f <= 5; ++f) {
+        std::vector<branes::sdk::FrontendObservation<T>> obs(12);
+        for (std::size_t i = 0; i < obs.size(); ++i) {
+            obs[i].feature_id = i;
+            obs[i].u = 10.0 * static_cast<T>(i) + 0.3 * f;
+        }
+        for (std::size_t i = 0; i < 60; ++i) {
+            if (f == (i < 30 ? 5 : 0))
+                continue;
+            branes::sdk::FrontendObservation<T> o;
+            o.feature_id = 100 + i;
+            o.u = 10.0 * static_cast<T>(i) + ((static_cast<int>(i) + f) % 2 == 0 ? 0.9 : -0.9);
+            obs.push_back(o);
+        }
+        d.push_frame(obs);
+    }
+    const auto r = d.check();
+    REQUIRE(r.features == 12);
+    REQUIRE_THAT(r.noise_px, Catch::Matchers::WithinAbs(0.0, 1e-9));
+    REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(1.5, 1e-9));
+    REQUIRE_FALSE(r.vision_still);
+}
+
+TEST_CASE("S8 rejects a window too short to tell motion from noise", "[sdk][msckf][s8]") {
+    for (const std::size_t frames : {std::size_t{0}, std::size_t{1}}) {
+        s8::Options<T> opt;
+        opt.frames = frames;
+        REQUIRE_THROWS_AS(s8::Detector<T>(opt), std::invalid_argument);
+    }
 }
 
 TEST_CASE("S8 does not fire while the rate changes", "[sdk][msckf][s8]") {

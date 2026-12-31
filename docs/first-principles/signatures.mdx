@@ -56,9 +56,13 @@ from its look-alikes; the [storyline](storyline.mdx) has the full account.
    under a basis the filter's Jacobians keep (95–99% on EuRoC); S2's Φ, linearized against the mean's
    Euler step, added the rest until <Issue id={616} /> made it the RK4 mean's exact Jacobian (now
    0.0%), and S3 and S9 add none (<Issue id={480} />). Φ must be the Jacobian of the mean it
-   propagates: a better truncation of the continuous Φ leaked more against the Euler mean. The cure
-   for S6's share is a different error state.
-8. **Partial FEJ is worse than none.**
+   propagates: a better truncation of the continuous Φ leaked more against the Euler mean. Two cures
+   for S6's share work: first-estimates Jacobians in every stage that linearizes (S2, S3 and S6),
+   which the MSCKF ships, or a right-invariant error state. The R-IEKF removes the leak in the
+   Jacobian itself but scores worse end to end, since it has no S7.
+8. **Partial FEJ is worse than none.** First estimates in some stages but not in others are not
+   the cure of pitfall 7, and neither is one first estimate that is itself propagated on. Each
+   clone keeps the pose it was created with.
 9. **A fix that cures the symptom can worsen the disease.** Inflating R and gating on parallax both
    did.
 10. **Unit-proven is not system-proven.** Finite-difference check the assembled step, and validate

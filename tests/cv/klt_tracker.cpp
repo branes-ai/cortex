@@ -73,8 +73,63 @@ TEST_CASE("KLT reports OutOfBounds when the window leaves the frame", "[cv][klt]
     // A point within hw+1 px of the right edge: its support window leaves
     // a pyramid level, so the result is flagged OutOfBounds.
     std::vector<cv::KeyPoint> pts = {{196, 100, 0}};
-    const auto tracked = cv::track_klt_pyramidal(p, p, pts);
-    REQUIRE(tracked[0].status == cv::TrackStatus::OutOfBounds);
+    cv::KltParams prm{};
+    prm.clip_window = false;
+    REQUIRE(cv::track_klt_pyramidal(p, p, pts, prm)[0].status == cv::TrackStatus::OutOfBounds);
+    // Clipped, the 8 of 11 columns inside are enough; beside the edge they are not.
+    REQUIRE(cv::track_klt_pyramidal(p, p, pts)[0].status == cv::TrackStatus::Tracked);
+    pts[0].x = 199;
+    REQUIRE(cv::track_klt_pyramidal(p, p, pts)[0].status == cv::TrackStatus::OutOfBounds);
+}
+
+TEST_CASE("KLT with a clipped window follows a point through the border band", "[cv][klt]") {
+    // At 5 levels and hw = 7 the all-or-nothing rule loses every point within
+    // 128 px of the border, which is most of a 240 x 200 image.
+    constexpr int W = 240, H = 200;
+    const double dx = 1.7, dy = -1.1;
+    const auto a = render(W, H, 0.0, 0.0);
+    const auto b = render(W, H, dx, dy);
+    const cv::Pyramid<float> pa(a.view(), 5, 2.0);
+    const cv::Pyramid<float> pb(b.view(), 5, 2.0);
+    const std::vector<cv::KeyPoint> pts = {{20, 100, 0}, {120, 20, 0}, {215, 100, 0}, {120, 180, 0}};
+    cv::KltParams prm{};
+    prm.window_half = 7;
+    for (const bool clip : {false, true}) {
+        prm.clip_window = clip;
+        const auto tracked = cv::track_klt_pyramidal(pa, pb, pts, prm);
+        for (std::size_t i = 0; i < pts.size(); ++i) {
+            if (!clip) {
+                REQUIRE(tracked[i].status == cv::TrackStatus::OutOfBounds);
+                continue;
+            }
+            REQUIRE(tracked[i].status == cv::TrackStatus::Tracked);
+            REQUIRE(std::abs((tracked[i].x - pts[i].x) - dx) < 0.3);
+            REQUIRE(std::abs((tracked[i].y - pts[i].y) - dy) < 0.3);
+        }
+    }
+}
+
+TEST_CASE("KLT with a clipped window reports Lost once the texture has left the image", "[cv][klt]") {
+    // The template's only texture is in its right columns. The match is 8 px to
+    // the right, where those columns are outside the image; more than half of
+    // the window is still inside, but it is flat and holds no position.
+    constexpr int W = 60, H = 60;
+    cv::OwnedImage<float> a(W, H, 100.0f), b(W, H, 100.0f);
+    const auto scene = [](int x, int y) {
+        return x < 54 ? 100.0f : 100.0f + 10.0f * static_cast<float>(x - 53) + 5.0f * static_cast<float>(y - 30);
+    };
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            a(y, x) = scene(x, y);
+            b(y, x) = scene(x - 8, y);
+        }
+    const cv::Pyramid<float> pa(a.view(), 1, 2.0);
+    const cv::Pyramid<float> pb(b.view(), 1, 2.0);
+    cv::KltParams prm{};
+    prm.window_half = 7;
+    const auto r = cv::track_klt_pyramidal(pa, pb, {{50, 30, 0}}, prm);
+    CAPTURE(r[0].x, r[0].y);
+    REQUIRE(r[0].status == cv::TrackStatus::Lost);
 }
 
 TEST_CASE("klt_trackable marks exactly the points the tracker does not reject at the border", "[cv][klt]") {
@@ -83,7 +138,8 @@ TEST_CASE("klt_trackable marks exactly the points the tracker does not reject at
     constexpr int W = 160, H = 120;
     const auto a = render(W, H, 0.0, 0.0);
     const cv::Pyramid<float> p(a.view(), 3, 2.0);
-    const cv::KltParams prm{};
+    cv::KltParams prm{};
+    prm.clip_window = false;
     int first = -1, last = -1;
     for (int x = 0; x < W; ++x) {
         std::vector<cv::KeyPoint> pts = {{static_cast<float>(x), 60.0f, 0}};

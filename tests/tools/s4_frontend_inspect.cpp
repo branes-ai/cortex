@@ -59,8 +59,8 @@ TEST_CASE("S4 inspector: first frame detects, nothing tracked in", "[tools][s4_i
     REQUIRE(rep.n_tracked == 0);
     REQUIRE(rep.n_new > 0);
     REQUIRE(rep.n_new == rep.detections.size());
-    REQUIRE(rep.pyramid_levels == 3);  // default FrontendParams
-    REQUIRE(rep.pyramid_sizes.size() == 3);
+    REQUIRE(rep.pyramid_levels == 5);  // default FrontendParams
+    REQUIRE(rep.pyramid_sizes.size() == 5);
     REQUIRE(rep.pyramid_sizes[0].first == rep.width);
     for (const auto& t : rep.tracks) {
         REQUIRE(t.status == "new");

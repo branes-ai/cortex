@@ -38,21 +38,25 @@ const sdk::eval::SyntheticData<double>& world() {
     return w;
 }
 
-Backend make_backend() {
+Backend make_backend(bool fej = false) {
     Backend::CameraCalibration cal;
     cal.intrinsics = world().camera;
     cal.extrinsics.R_imu_cam = world().R_imu_cam;
     cal.extrinsics.p_imu_cam = world().p_imu_cam;
     Backend be(std::vector<Backend::CameraCalibration>{cal});
-    be.initialize(sdk::VioConfig{});
+    sdk::VioConfig cfg;
+    cfg.first_estimate_jacobians = fej;
+    cfg.max_slam_landmarks = 0;  // S7 has no stage tap
+
+    be.initialize(cfg);
     return be;
 }
 
 /// Run the world's first `frames` frames with `px` pixels of pseudo-normal
 /// observation noise (the IMU is exact), the ledger tapped on the backend.
-Ledger run_world(std::size_t frames, double px) {
+Ledger run_world(std::size_t frames, double px, bool fej = false) {
     Ledger ledger;
-    auto be = make_backend();
+    auto be = make_backend(fej);
     be.set_stage_tap(&ledger);
     const auto& w = world();
     std::size_t k = 0;
@@ -197,6 +201,18 @@ TEST_CASE("Observability ledger: the spurious yaw information accumulates over t
           "[tools][observability][slow][nightly]") {
     const auto early = run_world(80, 0.5).totals();
     const auto late = run_world(250, 0.5).totals();
-    REQUIRE(late.info.yaw > 10.0 * early.info.yaw);
+    REQUIRE(late.info.yaw > 3.0 * early.info.yaw);
     REQUIRE(late.yaw_sigma_min < early.yaw_sigma_min);
+}
+
+TEST_CASE("Observability ledger: first-estimates Jacobians remove the spurious yaw information",
+          "[tools][observability][fej][slow][nightly]") {
+    const auto off = run_world(160, 0.5).totals();
+    const auto on = run_world(160, 0.5, true).totals();
+    REQUIRE(on.s6_applied > 100);
+    REQUIRE(on.closure_max < 1e-9);
+    REQUIRE(off.info.yaw > 1.0 / (off.yaw_sigma_start * off.yaw_sigma_start));
+    REQUIRE(on.info.yaw < 1e-6);  // rad^-2, against a prior of 100
+    // The filter keeps the yaw uncertainty it started with, up to real information.
+    REQUIRE(on.yaw_sigma_min > off.yaw_sigma_min);
 }

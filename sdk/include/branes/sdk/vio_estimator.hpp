@@ -105,7 +105,13 @@ public:
         if (state_ != Lifecycle::Active || image.empty())
             return;
         // S4: the image-domain front end, then the backend.
-        const auto tr = msckf::stages::s4_frontend::track<T>(frontend_, image, fe_);
+        const auto tr = [&] {
+            if constexpr (requires { backend_.camera_model(std::size_t{0}).fx(); })
+                return msckf::stages::s4_frontend::track<T>(
+                    frontend_, image, fe_, backend_.camera_model(std::size_t{0}));
+            else
+                return msckf::stages::s4_frontend::track<T>(frontend_, image, fe_);  // no camera: no RANSAC
+        }();
         backend_.process_camera(timestamp_s, std::span<const FrontendObservation<T>>{tr.observations});
     }
 
