@@ -104,6 +104,28 @@ TEST_CASE("S8 does not take a motion shared by all features for track noise", "[
     }
 }
 
+TEST_CASE("S8 does not take flow that differs between features for track noise", "[sdk][msckf][s8]") {
+    // Back and forth along the optical axis: the flow is radial, so its median
+    // over the features is zero and all of it is scatter, 10 px a frame.
+    const T scale[] = {1.0, 1.1, 0.9, 1.1, 0.9, 1.02};
+    const T dir[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    s8::Detector<T> d;
+    feed_gyro(d, 0.0, 0.0);
+    for (const T k : scale) {
+        std::vector<branes::sdk::FrontendObservation<T>> obs(12);
+        for (std::size_t i = 0; i < obs.size(); ++i) {
+            const T radius = (90.0 + 10.0 * static_cast<T>(i / 4)) * k;
+            obs[i].feature_id = i;
+            obs[i].u = 320.0 + radius * dir[i % 4][0];
+            obs[i].v = 240.0 + radius * dir[i % 4][1];
+        }
+        d.push_frame(obs);
+    }
+    const auto r = d.check();
+    REQUIRE(r.imu_still);
+    REQUIRE_FALSE(r.vision_still);
+}
+
 TEST_CASE("S8 rejects a window too short to tell motion from noise", "[sdk][msckf][s8]") {
     for (const std::size_t frames : {std::size_t{0}, std::size_t{1}}) {
         s8::Options<T> opt;

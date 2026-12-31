@@ -61,8 +61,12 @@ struct Options {
     T max_rate_variation = T(0.008);  ///< rad/s: at rest on EuRoC 0.001–0.005, moving ≥ 0.010
     std::size_t frames = 5;           ///< the disparity is over this many frames back, ≥ 2 (0.25 s at 20 Hz)
     T max_disparity_px = T{1};        ///< median feature displacement over those frames, pixels
-    std::size_t min_features = 10;    ///< features seen in both frames, else no visual verdict (not still)
-    T velocity_sigma = T(0.01);       ///< m/s: σ of the v = 0 pseudo-measurement, per axis
+    /// Scatter per frame above which the tracks give no verdict, pixels: track
+    /// noise of 1 px scatters by 1.7, so more than this is motion (flow that
+    /// differs between features, as when moving along the optical axis).
+    T max_noise_px = T{2};
+    std::size_t min_features = 10;  ///< features seen in both frames, else no visual verdict (not still)
+    T velocity_sigma = T(0.01);     ///< m/s: σ of the v = 0 pseudo-measurement, per axis
 };
 
 /// What the detector saw.
@@ -123,9 +127,10 @@ public:
             const auto [n, across] = median_displacement(frames_.front(), frames_.back());
             d.features = n;
             if (n >= opt_.min_features) {
-                d.noise_px = std::min(track_noise(), across);
+                const T noise = track_noise();
+                d.noise_px = std::min(noise, across);
                 d.disparity_px = math::lie::detail::sqrt_(across * across - d.noise_px * d.noise_px);
-                d.vision_still = d.disparity_px <= opt_.max_disparity_px;
+                d.vision_still = noise <= opt_.max_noise_px && d.disparity_px <= opt_.max_disparity_px;
             }
         }
         d.still = d.imu_still && d.vision_still;

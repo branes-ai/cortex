@@ -258,6 +258,7 @@ template <PixelType T>
 
             const int iw = static_cast<int>(img.width());
             const int ih = static_cast<int>(img.height());
+            bool textured = true;
             for (int iter = 0; iter < params.max_iters; ++iter) {
                 double bx = 0, by = 0;
                 // The part of the window inside this image: its Hessian is the
@@ -289,8 +290,7 @@ template <PixelType T>
                 if (!(kdet > 0.0) ||
                     (visible < used && !(detail::min_eigenvalue(kxx, kxy, kyy) >= params.min_eigenvalue * visible))) {
                     // What is left of the window has too little texture to track on.
-                    if (l == 0)
-                        status = TrackStatus::Lost;
+                    textured = false;
                     break;
                 }
                 // Solve H d = b, then inverse-compositional update g -= d.
@@ -300,6 +300,13 @@ template <PixelType T>
                 gy -= dyk;
                 if (std::sqrt(dxk * dxk + dyk * dyk) < params.residual_eps)
                     break;
+            }
+
+            if (!textured) {
+                if (l > 0)
+                    continue;  // as above: the finer level starts from the last good flow
+                status = TrackStatus::Lost;
+                break;
             }
 
             // If (too much of) the support window left this level, the solve ran
