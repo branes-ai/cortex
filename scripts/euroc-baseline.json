@@ -1,7 +1,7 @@
 {
  "_about": "EuRoC MAV baseline (docs/benchmarks/euroc-baseline.mdx). Aggregate metrics only, scored by tools/traj_eval: ATE in m (4-DoF and SE3 alignment), RPE as the mean over 8/16/24/32/40 m segments (m, deg), start_s and coverage_s in s after the first ground-truth stamp. scripts/euroc-baseline.sh reruns cortex and compares against cortex.run.",
  "cortex": {
-  "commit": "a0e08f5",
+  "commit": "0c44ae3",
   "binary": "tools/vio_pipeline --source euroc (MSCKF, double stages, full covariance)",
   "date": "2026-12-30"
  },
@@ -62,18 +62,18 @@
    "compare_from_s": 38.116,
    "cortex": {
     "run": {
-     "ate_4dof": 0.1551,
-     "ate_se3": 0.1518,
-     "rpe_trans_m": 0.1987,
-     "rpe_rot_deg": 0.9801,
+     "ate_4dof": 0.2074,
+     "ate_se3": 0.205,
+     "rpe_trans_m": 0.2363,
+     "rpe_rot_deg": 1.0982,
      "start_s": 0.015,
      "coverage_s": 149.95
     },
     "window": {
-     "ate_4dof": 0.1343,
-     "ate_se3": 0.1283,
-     "rpe_trans_m": 0.1606,
-     "rpe_rot_deg": 0.5697,
+     "ate_4dof": 0.1855,
+     "ate_se3": 0.1792,
+     "rpe_trans_m": 0.2203,
+     "rpe_rot_deg": 0.6852,
      "start_s": 38.165,
      "coverage_s": 111.8
     }
@@ -109,18 +109,18 @@
    "compare_from_s": 17.401,
    "cortex": {
     "run": {
-     "ate_4dof": 0.1275,
-     "ate_se3": 0.1264,
-     "rpe_trans_m": 0.2537,
-     "rpe_rot_deg": 1.2287,
+     "ate_4dof": 0.1254,
+     "ate_se3": 0.124,
+     "rpe_trans_m": 0.2607,
+     "rpe_rot_deg": 1.2938,
      "start_s": 0.0,
      "coverage_s": 131.5
     },
     "window": {
-     "ate_4dof": 0.1332,
-     "ate_se3": 0.132,
-     "rpe_trans_m": 0.202,
-     "rpe_rot_deg": 0.7964,
+     "ate_4dof": 0.1311,
+     "ate_se3": 0.1296,
+     "rpe_trans_m": 0.2012,
+     "rpe_rot_deg": 0.7979,
      "start_s": 17.45,
      "coverage_s": 114.05
     }
@@ -297,18 +297,18 @@
    "compare_from_s": 3.955,
    "cortex": {
     "run": {
-     "ate_4dof": 0.0855,
-     "ate_se3": 0.085,
-     "rpe_trans_m": 0.1319,
-     "rpe_rot_deg": 1.0123,
+     "ate_4dof": 0.0861,
+     "ate_se3": 0.0856,
+     "rpe_trans_m": 0.1303,
+     "rpe_rot_deg": 0.9965,
      "start_s": 0.005,
      "coverage_s": 83.5
     },
     "window": {
-     "ate_4dof": 0.0853,
-     "ate_se3": 0.0847,
-     "rpe_trans_m": 0.1357,
-     "rpe_rot_deg": 1.0219,
+     "ate_4dof": 0.0861,
+     "ate_se3": 0.0854,
+     "rpe_trans_m": 0.135,
+     "rpe_rot_deg": 0.992,
      "start_s": 4.005,
      "coverage_s": 79.5
     }

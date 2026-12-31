@@ -276,9 +276,9 @@ system_invariants:
     text: told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks)
     check: {file: scripts/euroc-consistency.sh}
     status: failing
-    note: "median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.33× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.827; MH_03 falls to 0.07–0.11)"
+    note: "median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.34× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.822; MH_03 falls to 0.04–0.21)"
   - id: accuracy
     text: 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences
     check: {file: scripts/euroc-baseline.sh}
     status: failing
-    note: "ATE median 1.25× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.38°"
+    note: "ATE median 1.25× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 1.05×); rotation RPE 1.38°"

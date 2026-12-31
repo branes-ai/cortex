@@ -27,7 +27,8 @@
 //   median is taken out in quadrature: the smallest of the window's, so that a
 //   motion starting in its last frame is not taken for noise. Without that, 1 px of noise (1.7 px of
 //   median displacement) hid every rest, and the free velocity diverged.
-// On the 11 EuRoC sequences the pair fired at none of the 24,353 frames whose
+// On the 11 EuRoC sequences the pair, before the noise was taken out (#600),
+// fired at none of the 24,353 frames whose
 // ground truth moves faster than 0.05 m/s, and at 47–78 % of the frames at
 // rest: a measurement on those runs, not a guarantee.
 //

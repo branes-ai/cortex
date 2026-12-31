@@ -549,9 +549,9 @@ must not false-positive during slow motion (would inject a wrong `v=0` constrain
 **cortex.** `msckf/stages/s8_zero_velocity.hpp` (#600), on by default
 (`VioConfig::zero_velocity_update`). The detector requires both the IMU's test (the gyro rate
 variation below a 20 Hz low-pass, ≤ 0.008 rad/s over 0.25 s) and the image's (median feature
-displacement over 5 frames, less the one-frame median as noise, ≤ 1 px). At rest the backend applies `v = 0` (σ 0.01 m/s) each frame,
+displacement over 5 frames, less the smallest one-frame median as noise, ≤ 1 px). At rest the backend applies `v = 0` (σ 0.01 m/s) each frame,
 `b_g = ω̄` (σ 0.001 rad/s) once per 0.25 s IMU window, and adds no clone. On the 11 EuRoC sequences
-it fired at none of the 24,353 frames whose ground truth moves faster than 0.05 m/s, and at
+the #600 version, before the noise was subtracted, fired at none of the 24,353 frames whose ground truth moves faster than 0.05 m/s, and at
 47–78 % of the frames at rest; that is a measurement on those runs, not a guarantee. The ROC and static-drift probes listed
 above are not yet written.
 

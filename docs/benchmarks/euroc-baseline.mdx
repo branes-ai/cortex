@@ -56,12 +56,12 @@ The numbers come from `scripts/euroc-baseline.json`, which
 | Sequence | cortex, whole run | cortex, window | OpenVINS mono | OpenVINS stereo | cortex ÷ OV mono |
 |---|---:|---:|---:|---:|---:|
 | MH_01_easy | 0.147 | 0.110 | 0.096 | 0.072 | 1.1× |
-| MH_02_easy | 0.155 | 0.134 | 0.168 | 0.117 | 0.8× |
-| MH_03_medium | 0.128 | 0.133 | 0.147 | 0.096 | 0.9× |
+| MH_02_easy | 0.207 | 0.186 | 0.168 | 0.117 | 1.1× |
+| MH_03_medium | 0.125 | 0.131 | 0.147 | 0.096 | 0.9× |
 | MH_04_difficult | 0.151 | 0.159 | 0.147 | 0.127 | 1.1× |
 | MH_05_difficult | 0.328 | 0.334 | 0.458 | 0.281 | 0.7× |
 | V1_01_easy | 0.051 | 0.052 | 0.069 | 0.063 | 0.8× |
-| V1_02_medium | 0.086 | 0.085 | 0.058 | 0.048 | 1.5× |
+| V1_02_medium | 0.086 | 0.086 | 0.058 | 0.048 | 1.5× |
 | V1_03_difficult | 0.105 | 0.102 | 0.067 | 0.059 | 1.5× |
 | V2_01_easy | 0.072 | 0.073 | 0.127 | 0.060 | 0.6× |
 | V2_02_medium | 0.076 | 0.076 | 0.073 | 0.044 | 1.0× |
@@ -76,12 +76,12 @@ Over the window:
 | Sequence | cortex | OpenVINS mono | OpenVINS stereo |
 |---|---:|---:|---:|
 | MH_01_easy | 0.157 m / 1.36° | 0.137 m / 1.55° | 0.141 m / 1.67° |
-| MH_02_easy | 0.161 m / 0.57° | 0.173 m / 1.07° | 0.132 m / 0.86° |
-| MH_03_medium | 0.202 m / 0.80° | 0.178 m / 0.61° | 0.159 m / 0.62° |
+| MH_02_easy | 0.220 m / 0.69° | 0.173 m / 1.07° | 0.132 m / 0.86° |
+| MH_03_medium | 0.201 m / 0.80° | 0.178 m / 0.61° | 0.159 m / 0.62° |
 | MH_04_difficult | 0.271 m / 0.39° | 0.206 m / 0.83° | 0.213 m / 0.50° |
 | MH_05_difficult | 0.359 m / 0.74° | 0.506 m / 1.06° | 0.300 m / 0.85° |
 | V1_01_easy | 0.229 m / 2.90° | 0.262 m / 2.84° | 0.229 m / 2.83° |
-| V1_02_medium | 0.136 m / 1.02° | 0.110 m / 0.57° | 0.106 m / 0.73° |
+| V1_02_medium | 0.135 m / 0.99° | 0.110 m / 0.57° | 0.106 m / 0.73° |
 | V1_03_difficult | 0.163 m / 1.27° | 0.125 m / 1.24° | 0.125 m / 1.02° |
 | V2_01_easy | 0.132 m / 2.15° | 0.220 m / 1.06° | 0.102 m / 0.89° |
 | V2_02_medium | 0.105 m / 1.63° | 0.090 m / 1.55° | 0.061 m / 1.27° |
@@ -89,9 +89,10 @@ Over the window:
 
 ## What the baseline says
 
-- **The median is at OpenVINS mono's level:** 0.91× in 4-DoF ATE (it was 2.6×).
+- **The median is at OpenVINS mono's level:** 1.05× in 4-DoF ATE (it was 2.6×),
+  and 0.89× to 1.05× over 10, 11 and 14 clones, which is its noise.
   V1_02 and V1_03 are still at 1.5×.
-- **Relative motion is slightly behind.** The translation RPE is 1.13× OpenVINS
+- **Relative motion is slightly behind.** The translation RPE is 1.15× OpenVINS
   mono's at the median, and the median rotation RPE is 1.27° against 1.07°.
 - [Closing the Gap to OpenVINS](openvins-parity.mdx) says what changed, stage by
   stage. The findings below come from the versions before it and explain how the
@@ -282,8 +283,8 @@ with the sections below.
 | Gate condition | MSCKF | R-IEKF |
 |---|---|---|
 | 1. No divergence (66 matched runs) | **fail:** 1 (MH_04, 1 px, seed 2) | **fail:** the same 1 |
-| 2. Matched beats the wide `R` (median, 1 px / 0.5 px) | **pass:** 0.14× vs 0.29×; 0.09× vs 0.25× | **pass:** 0.33× vs 0.53×; 0.21× vs 0.48× |
-| 3. No yaw collapse (median yaw σ min ÷ anchor ≥ 0.5) | **pass:** 0.821 (0.152 before) | **pass:** 0.827 |
+| 2. Matched beats the wide `R` (median, 1 px / 0.5 px) | **pass:** 0.13× vs 0.28×; 0.09× vs 0.25× | **pass:** 0.34× vs 0.53×; 0.21× vs 0.48× |
+| 3. No yaw collapse (median yaw σ min ÷ anchor ≥ 0.5) | **pass:** 0.809 (0.152 before) | **pass:** 0.822 |
 | Median NIS, matched runs | 1.01 | 1.00 |
 
 - **The gate still fails, on one draw.** MH_04 starts in motion. In that draw the
@@ -291,8 +292,8 @@ with the sections below.
   explains the missing motion by tilt. Both backends share the initializer and
   diverge on the same draw. A wider prior on the seed's velocity (0.3, 0.5 and 1 m/s)
   was tried: it moved the divergence to MH_01 instead of removing it.
-- **MH_03 is the exception in condition 3:** its yaw σ falls to 0.32–0.39 of the
-  anchor in the MSCKF and to 0.07–0.11 in the R-IEKF, at both noise levels. The
+- **MH_03 is the exception in condition 3:** its yaw σ falls to 0.07–0.38 of the
+  anchor in the MSCKF and to 0.04–0.21 in the R-IEKF, over the six matched draws. The
   median hides it. The cause is not known.
 - **The MSCKF is ahead of the R-IEKF,** which has no S7.
 

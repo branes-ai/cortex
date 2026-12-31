@@ -36,17 +36,19 @@ displaces a still feature by a median of about 1.7 px between two frames, so the
 detector never fired, and the filter lost its velocity at every rest.
 
 Noise displaces a feature as much over one frame as over five; motion adds up. The
-one-frame median therefore measures the noise, and it is subtracted in quadrature:
+one-frame median therefore measures the noise, and it is subtracted in quadrature. The
+smallest one-frame median in the window is used: when a rest ends, only the last
+frame has moved, and taking that frame for noise would hide the start:
 
 | Median displacement (px) | over 5 frames, less the noise | one frame |
 |---|---:|---:|
 | at rest, 1 px of noise | 0 | 1.66 |
-| moving 0.6 px per frame, same noise | 2.75 | |
+| moving 0.6 px per frame, same noise | 2.86 | |
 
 | 10 s at rest | frames held | largest speed in the last second |
 |---|---:|---:|
 | 0.3 px of noise | 191 | 0.002 m/s |
-| 1 px of noise | 183 (0 before) | 0.003 m/s (0.72 before) |
+| 1 px of noise | 163 (0 before) | 0.004 m/s (0.72 before) |
 
 `tests/sdk/rest_observability.cpp` pins all of these. EuRoC's real tracks are
 quieter than 1 px at rest, so the fault did not show there. It was found on ideal

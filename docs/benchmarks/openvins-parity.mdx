@@ -14,12 +14,14 @@ stage of the pipeline and says where that came from.
 
 | Median over the 11 sequences | Before | Now | OpenVINS mono |
 |---|---:|---:|---:|
-| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.91×** | 1 |
+| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **1.05×** | 1 |
 | Worst sequence, same ratio | 4.4× | **1.5×** | 1 |
-| Translation RPE ÷ OpenVINS mono | — | 1.13× | 1 |
+| Translation RPE ÷ OpenVINS mono | — | 1.15× | 1 |
 | Rotation RPE | 1.57° | 1.27° | 1.07° |
 
-What each part is worth, measured by taking it out of the final version:
+What each part is worth, measured by taking it out. This table was measured at
+a0e08f5, before review tightened the S8 image test and a KLT border case; that moved
+one sequence (MH_02, 0.8× to 1.1×) and with it the median, from 0.91× to 1.05×:
 
 | Taken out | Median ATE ratio | Worst sequence |
 |---|---:|---:|
@@ -38,15 +40,16 @@ because the filter is measurably inconsistent without it
 ([below](#s0s6-the-noise-goes-through-the-lens)).
 
 <Aside type="caution" title="What this result is and is not">
-  - The median ATE is at parity. **V1_02 and V1_03 are not:** they stay at about 1.5×
+  - The median ATE is at parity within the noise of the measurement. **V1_02 and V1_03 are not:** they stay at about 1.5×
     (0.085 and 0.102 m against 0.058 and 0.067 m) at every setting tried, except that
     histogram equalization brings V1_03 to 1.2× and makes the median worse (1.12×).
     Relative motion is slightly behind, see the table.
   - These settings were chosen on the same 11 sequences they are scored on. No
     held-out dataset has been run.
-  - Changes that should not matter move the median by about ±0.1×: 10, 11, 13, 14 and
-    15 clones give 0.89×, 0.91×, 0.80×, 1.03× and 1.04×. A smaller difference says
-    nothing.
+  - Changes that should not matter move the median by about ±0.1×: 10, 11 and 14
+    clones give 0.89×, 1.05× and 1.00× (at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
+    0.91×, 0.80×, 1.03× and 1.04×). On MH_02, S8 holding 184 frames instead of 185
+    is enough to go from 0.8× to 1.1×. A smaller difference says nothing.
   - OpenVINS's own numbers are the recorded aggregates of the unmodified binary.
     Its source, configuration and per-frame output were not read
     ([ADR 0002](../adr/0002-no-gpl-clean-room-policy.md)): every comparison of
@@ -175,7 +178,7 @@ isotropic noise. The R-IEKF has the same weighting.
 | FEJ, no S7 (16 seeds) | 0.032 m | 0.021 m |
 | FEJ and S7 (16 seeds) | 0.014 m | 0.009 m |
 
-On real EuRoC it changes nothing measurable (0.87× without, 0.91× with): the real
+On real EuRoC it changes nothing measurable (0.87× without, 0.91× with, at a0e08f5): the real
 tracks' error is not only pixel noise. It matters for the filter's own claims.
 
 **Tests.** `tests/sdk/pixel_noise.cpp`: the noise at 350 px from the center is
@@ -267,20 +270,20 @@ there. The real sequences never showed the harm. The gate with known noise did.
 
 **What.** On the consistency gate's draws with 1 px of noise, S8 never recognized a
 rest. Taking the parallax gate out had already cut the divergences from 11 to 1; this
-fault cost accuracy on top (V1_01 seed 1: 0.019 → 0.007 m, MH_03 seed 1: 0.189 →
-0.133 m).
+fault cost accuracy on top (V1_01 seed 1: 0.019 → 0.007 m).
 
 **Why.** It compared the features' displacement over five frames with 1 px. Track
 noise of 1 px alone gives 1.7 px. And without S8 nothing holds a single camera's
 velocity at rest: features that do not move could be infinitely far away.
 
 **Fix.** Noise displaces a feature as much over one frame as over five, motion adds
-up, so the one-frame median is subtracted in quadrature
+up, so the one-frame median is subtracted in quadrature: the smallest one in the
+window, or the first moving frame after a rest would count as noise
 ([S8](../pipeline/stages/s8-zero-velocity.mdx#the-noise-hid-the-rest)).
 
 **Test.** `tests/sdk/rest_observability.cpp`: ten seconds at rest with 1 px of noise
-end at 0.003 m/s instead of 0.72 m/s, and a slow motion of 0.6 px per frame is not
-taken for a rest.
+end at 0.004 m/s instead of 0.72 m/s, and a slow motion of 0.6 px per frame is not
+taken for a rest. `tests/sdk/zero_velocity.cpp`: 2 px in the last frame alone is not either.
 
 ## S1: one failure left
 
@@ -297,7 +300,7 @@ show it, because by default only MH_01 and MH_02 start with it, and it works the
 
 V2_03 diverged at 14 and 15 clones with α = 0.05 at one point, because the gate then
 rejects 5% of *good* tracks even when the state is right. α went to 0.01. With the
-final version 0.05 is just as good (0.91× at 11 clones, 0.97× at 14), so this setting
+version at a0e08f5 0.05 is just as good (0.91× at 11 clones, 0.97× at 14), so this setting
 is no longer supported by a measurement. It does no harm either.
 
 ## S10: not the cause on EuRoC
@@ -325,6 +328,6 @@ five on the fast sequences. The missing states stay open as <Issue id={332} />.
   rest of their gap is in the real tracks.
 - The dynamic alignment of a moving start ([S1](#s1-one-failure-left)).
 - S7 for the R-IEKF, which is at 1.25× without it.
-- Yaw σ on the gate's MH_03 draws falls to a third in the MSCKF and a tenth in the
+- Yaw σ on the gate's MH_03 draws falls to 0.07–0.38 of its start in the MSCKF and 0.04–0.21 in the
   R-IEKF. The cause is not known.
 - A dataset that none of this was tuned on.
