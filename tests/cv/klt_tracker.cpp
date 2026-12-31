@@ -197,6 +197,27 @@ TEST_CASE("KLT follows a motion through a large gain", "[cv][klt]") {
     }
 }
 
+TEST_CASE("KLT's texture threshold is on what the gain leaves", "[cv][klt]") {
+    // Per pixel the window holds 40 without a gain and 5.4 with one.
+    cv::OwnedImage<std::uint8_t> a(13, 13);
+    for (int y = 0; y < 13; ++y)
+        for (int x = 0; x < 13; ++x) {
+            const int u = x - 6, v = y - 6;
+            a(y, x) = static_cast<std::uint8_t>(100 + 10 * u + u * u + v * v);
+        }
+    const cv::Pyramid<std::uint8_t> pa(a.view(), 1, 2.0);
+    const auto status = [&](double threshold, bool invariant) {
+        cv::KltParams prm{};
+        prm.window_half = 5;
+        prm.min_eigenvalue = threshold;
+        prm.brightness_invariant = invariant;
+        return cv::track_klt_pyramidal(pa, pa, {{6, 6, 0}}, prm)[0].status;
+    };
+    REQUIRE(status(10.0, true) == cv::TrackStatus::Lost);
+    REQUIRE(status(5.0, true) == cv::TrackStatus::Tracked);
+    REQUIRE(status(10.0, false) == cv::TrackStatus::Tracked);
+}
+
 TEST_CASE("KLT reports Lost where motion and a gain look the same", "[cv][klt]") {
     // Exponential along x, textured along y: a shift along x is exactly a gain,
     // so the tracker cannot see it. With the same texture and a profile that is

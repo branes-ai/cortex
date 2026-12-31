@@ -271,17 +271,15 @@ template <PixelType T>
             const double min_eig = detail::min_eigenvalue(cxx, cxy, cyy);
             // Likewise for the gain: where the gradient is proportional to the
             // intensity (an exponential profile), moving and scaling look the
-            // same. Lost if leaving the intensity's direction out of the gradients
-            // takes 99% of what holds the position.
-            bool gain_like = false;
+            // same. The threshold is on what is left without the intensity's
+            // direction, and at least 1% has to be left.
+            double held = min_eig;
             const double spread = sq - center * sum * sum;
             if (params.brightness_invariant && spread > 0.0) {
                 const double px = tix - center * sum * sgx, py = tiy - center * sum * sgy;
-                gain_like =
-                    detail::min_eigenvalue(cxx - px * px / spread, cxy - px * py / spread, cyy - py * py / spread) <
-                    0.01 * min_eig;
+                held = detail::min_eigenvalue(cxx - px * px / spread, cxy - px * py / spread, cyy - py * py / spread);
             }
-            if (min_eig / used < params.min_eigenvalue || det <= 0.0 || gain_like) {
+            if (det <= 0.0 || held / used < params.min_eigenvalue || held < 0.01 * min_eig) {
                 if (params.clip_window && l > 0)
                     continue;
                 status = TrackStatus::Lost;
