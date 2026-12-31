@@ -109,6 +109,29 @@ TEST_CASE("KLT with a clipped window follows a point through the border band", "
     }
 }
 
+TEST_CASE("KLT with a clipped window reports Lost once the texture has left the image", "[cv][klt]") {
+    // The template's only texture is in its right columns. The match is 8 px to
+    // the right, where those columns are outside the image; more than half of
+    // the window is still inside, but it is flat and holds no position.
+    constexpr int W = 60, H = 60;
+    cv::OwnedImage<float> a(W, H, 100.0f), b(W, H, 100.0f);
+    const auto scene = [](int x, int y) {
+        return x < 54 ? 100.0f : 100.0f + 10.0f * static_cast<float>(x - 53) + 5.0f * static_cast<float>(y - 30);
+    };
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            a(y, x) = scene(x, y);
+            b(y, x) = scene(x - 8, y);
+        }
+    const cv::Pyramid<float> pa(a.view(), 1, 2.0);
+    const cv::Pyramid<float> pb(b.view(), 1, 2.0);
+    cv::KltParams prm{};
+    prm.window_half = 7;
+    const auto r = cv::track_klt_pyramidal(pa, pb, {{50, 30, 0}}, prm);
+    CAPTURE(r[0].x, r[0].y);
+    REQUIRE(r[0].status == cv::TrackStatus::Lost);
+}
+
 TEST_CASE("klt_trackable marks exactly the points the tracker does not reject at the border", "[cv][klt]") {
     // #474: a detector seeds only points klt_trackable accepts, so it must agree
     // with the tracker's own OutOfBounds test on every level.

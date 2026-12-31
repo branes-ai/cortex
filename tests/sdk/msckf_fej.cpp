@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 namespace {
@@ -48,8 +49,11 @@ ms::DynMat<T> basis(const St& s) {
 
 T max_abs(const ms::DynMat<T>& m) {
     T x = 0;
-    for (const T v : m.d)
+    for (const T v : m.d) {
+        if (!std::isfinite(v))  // std::max would drop a NaN
+            return std::numeric_limits<T>::infinity();
         x = std::max(x, std::abs(v));
+    }
     return x;
 }
 

@@ -14,6 +14,7 @@
 #include <branes/sdk/euroc/asl_replay.hpp>
 #include <branes/sdk/msckf/stages/s4_frontend.hpp>
 #include <branes/tools/euroc_cam0.hpp>
+#include <branes/tools/parse_number.hpp>
 #include <branes/tools/track_error.hpp>
 
 #include <cstdint>
@@ -21,6 +22,7 @@
 #include <exception>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -30,27 +32,32 @@ int main(int argc, char** argv) {
     std::size_t window = 11;
     branes::sdk::FrontendParams fe;
     try {
-        for (int i = 1; i + 1 < argc; i += 2) {
-            const std::string k = argv[i], v = argv[i + 1];
+        for (int i = 1; i < argc; i += 2) {
+            const std::string k = argv[i];
+            if (i + 1 >= argc)
+                throw std::invalid_argument(k + " needs a value");
+            const std::string v = argv[i + 1];
             if (k == "--dataset")
                 dataset = v;
             else if (k == "--window")
-                window = std::stoul(v);
+                window = static_cast<std::size_t>(branes::tools::to_integer(k, branes::tools::parse_number(k, v), 3));
             else if (k == "--set") {
                 std::stringstream ss(v);
                 std::string kv;
                 while (std::getline(ss, kv, ',')) {
                     const auto eq = kv.find('=');
+                    if (eq == std::string::npos)
+                        throw std::invalid_argument("--set: '" + kv + "' is not KEY=VALUE");
                     const std::string key = kv.substr(0, eq);
-                    const double x = std::stod(kv.substr(eq + 1));
+                    const double x = branes::tools::parse_number("--set " + key, kv.substr(eq + 1));
                     if (key == "levels")
-                        fe.pyramid_levels = static_cast<int>(x);
+                        fe.pyramid_levels = branes::tools::to_integer(key, x, 1, 16);
                     else if (key == "window_half")
-                        fe.klt.window_half = static_cast<int>(x);
+                        fe.klt.window_half = branes::tools::to_integer(key, x, 1, 100);
                     else if (key == "fast")
                         fe.fast_threshold = x;
                     else if (key == "features")
-                        fe.target_features = static_cast<std::size_t>(x);
+                        fe.target_features = static_cast<std::size_t>(branes::tools::to_integer(key, x, 1));
                     else if (key == "min_dist")
                         fe.min_feature_distance = x;
                     else if (key == "fb")

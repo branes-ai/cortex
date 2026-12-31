@@ -293,7 +293,7 @@ template <math::Scalar T>
 // ── S10.3  Matched-noise control (#551) ───────────────────────────────────
 
 /// The control S10.2 is not: the default synthetic world with camera noise of
-/// `pixel_sigma` px on every observation and IMU white noise at `VioConfig`'s
+/// `pixel_sigma` px on every observation and IMU white noise at `cfg`'s
 /// densities, and the backend assuming exactly those σ's, with perfect
 /// calibration. A consistent filter gives pose NEES ≈ 6 (roll/pitch ≈ 2, yaw ≈ 1,
 /// position ≈ 3) and never lowers its yaw σ, since yaw is unobservable.
@@ -328,10 +328,9 @@ template <math::Scalar T>
     SyntheticConfig<T> scfg;
     scfg.onset_s = onset_s;
     auto w = generate_world<T>(scfg);
-    const VioConfig vc;
     const T dt = T{1} / scfg.imu_rate_hz;
-    const T gyro_sigma = static_cast<T>(vc.gyro_noise_density) / sqrt(dt);
-    const T accel_sigma = static_cast<T>(vc.accel_noise_density) / sqrt(dt);
+    const T gyro_sigma = static_cast<T>(cfg.gyro_noise_density) / sqrt(dt);
+    const T accel_sigma = static_cast<T>(cfg.accel_noise_density) / sqrt(dt);
     // Box-Muller on raw mt19937 output, not std::normal_distribution: the
     // engine's sequence is fixed by the standard but the distribution's is not,
     // so MSVC and libstdc++ would draw different noise for the same seed.

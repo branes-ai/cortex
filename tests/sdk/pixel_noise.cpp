@@ -174,3 +174,50 @@ TEST_CASE("S6 noise: weighting an observation keeps the unobservable directions"
             REQUIRE(std::abs(x) < 1e-12);
         }
 }
+
+TEST_CASE("S6 noise: the calibration term is whitened together with the pixel noise", "[sdk][s6][noise]") {
+    // Total noise in normalized coordinates: C = sigma^2 (W^T W)^-1 + c^2 I. The
+    // rows must come out with covariance (sigma^2 + c^2) I, the R of the update.
+    const auto cam = euroc_cam0();
+    const ms::PixelNoise<T> model{cam.radtan(), cam.fy() / cam.fx()};
+    ms::CameraUpdaterOptions<T> opt;
+    opt.normalized_sigma = 1.0 / cam.fx();
+    opt.calib_rot_sigma = 3.0 / cam.fx();
+    const std::vector<ms::CameraExtrinsics<T>> ext(1);
+    const ms::CameraUpdater<T> plain(ext, opt);
+    opt.pixel_noise.push_back(model);
+    const ms::CameraUpdater<T> lens(ext, opt);
+
+    ms::State<T> s(1e-5);
+    for (int i = 0; i < 2; ++i) {
+        s.p = Vec3{{0.02 * i, 0.0, 0.0}};
+        ms::StateHelper<T>::augment_clone(s);
+    }
+    const Vec2 q = normalized(cam, cam.cx() - 330.0, cam.cy() + 100.0);
+    const Vec3 f{{5.0 * q[0], 5.0 * q[1], 5.0}};
+    const std::vector<ms::CameraObservation<T>> obs{{0, 0, q}, {1, 0, {{q[0] - 0.004, q[1]}}}};
+    ms::MeasurementSystem<T> raw, white;
+    REQUIRE(plain.measurement_system(s, obs, f, raw));
+    REQUIRE(lens.measurement_system(s, obs, f, white));
+    // V, the scaling applied to the first observation: white = V raw.
+    const T a = raw.Hf[0], b = raw.Hf[1], c = raw.Hf[3], d = raw.Hf[4], det = a * d - b * c;
+    std::array<T, 4> V{};
+    for (std::size_t i = 0; i < 2; ++i) {
+        const T x = white.Hf[3 * i], y = white.Hf[3 * i + 1];
+        V[2 * i] = (x * d - y * c) / det;
+        V[2 * i + 1] = (y * a - x * b) / det;
+    }
+    const auto W = model.whitener(q);
+    const T s2 = opt.normalized_sigma * opt.normalized_sigma, c2 = opt.calib_rot_sigma * opt.calib_rot_sigma;
+    const T g00 = W[0] * W[0] + W[2] * W[2], g01 = W[0] * W[1] + W[2] * W[3], g11 = W[1] * W[1] + W[3] * W[3];
+    const T gd = g00 * g11 - g01 * g01;
+    const T c00 = s2 * g11 / gd + c2, c01 = -s2 * g01 / gd, c11 = s2 * g00 / gd + c2;
+    const auto cov = [&](std::size_t i, std::size_t j) {
+        return (V[2 * i] * (c00 * V[2 * j] + c01 * V[2 * j + 1]) +
+                V[2 * i + 1] * (c01 * V[2 * j] + c11 * V[2 * j + 1])) /
+               (s2 + c2);
+    };
+    CHECK(std::abs(cov(0, 0) - 1.0) < 1e-9);
+    CHECK(std::abs(cov(1, 1) - 1.0) < 1e-9);
+    CHECK(std::abs(cov(0, 1)) < 1e-9);
+}

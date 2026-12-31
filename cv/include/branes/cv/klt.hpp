@@ -277,9 +277,14 @@ template <PixelType T>
                     }
                 }
                 const double kdet = kxx * kyy - kxy * kxy;
-                if (!(kdet > 0.0) ||
-                    (params.clip_window && !detail::window_usable(iw, ih, cx + gx, cy + gy, 0.0, params)))
+                if (params.clip_window && !detail::window_usable(iw, ih, cx + gx, cy + gy, 0.0, params))
                     break;  // reported below: the window left the image
+                if (!(kdet > 0.0)) {
+                    // What is left of the window has no texture to track on.
+                    if (l == 0)
+                        status = TrackStatus::Lost;
+                    break;
+                }
                 // Solve H d = b, then inverse-compositional update g -= d.
                 const double dxk = (kyy * bx - kxy * by) / kdet;
                 const double dyk = (-kxy * bx + kxx * by) / kdet;
@@ -297,6 +302,8 @@ template <PixelType T>
                 status = TrackStatus::OutOfBounds;
                 break;
             }
+            if (status != TrackStatus::Tracked)
+                break;
 
             flow_x = gx * scale;
             flow_y = gy * scale;

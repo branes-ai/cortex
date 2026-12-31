@@ -2,6 +2,7 @@
 // read back the pixel noise it was given, and count the tracks that slipped.
 
 #include <branes/tools/euroc_cam0.hpp>
+#include <branes/tools/parse_number.hpp>
 #include <branes/tools/track_error.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <random>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -81,4 +83,18 @@ TEST_CASE("track error meter: counts the tracks that slipped", "[tools][s4]") {
     INFO("outlier share " << s.outlier_share << ", inlier rms " << s.inlier_rms_px);
     REQUIRE(std::abs(s.outlier_share - 0.25) < 0.02);
     REQUIRE(std::abs(s.inlier_rms_px / 0.5 - 1.0) < 0.05);
+}
+
+TEST_CASE("track error meter: rejects a span too short to have a residual", "[tools][s4]") {
+    const auto cam0 = bt::euroc_cam0<double>();
+    REQUIRE_THROWS_AS(bt::TrackErrorMeter({}, cam0.intrinsics, SE3{}, 2), std::invalid_argument);
+}
+
+TEST_CASE("command-line numbers: the whole text, finite and in range", "[tools]") {
+    REQUIRE(bt::parse_number("x", "2.5") == 2.5);
+    for (const char* bad : {"", "2junk", "nan", "inf", "junk"})
+        REQUIRE_THROWS_AS(bt::parse_number("x", bad), std::invalid_argument);
+    REQUIRE(bt::to_integer("x", 5.0, 1) == 5);
+    for (const double bad : {0.0, 1.5, -3.0, 1e30})
+        REQUIRE_THROWS_AS(bt::to_integer("x", bad, 1), std::invalid_argument);
 }

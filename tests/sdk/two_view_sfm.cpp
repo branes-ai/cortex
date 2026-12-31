@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <span>
@@ -137,9 +138,14 @@ TEST_CASE("epipolar_inliers keeps the consensus and drops the mismatches", "[sdk
         CAPTURE(baseline, in.size(), n);
         // Every good match stays. With no baseline one E can also pass through
         // a mismatch, so only the real baseline must drop all three.
-        REQUIRE(in.size() >= n - 3);
-        if (baseline > 0.0)
-            REQUIRE(in.size() == n - 3);
+        for (std::size_t k = 0; k < n; ++k) {
+            const bool kept = std::find(in.begin(), in.end(), k) != in.end();
+            CAPTURE(k);
+            if (k != 3 && k != 11 && k != 17)
+                REQUIRE(kept);
+            else if (baseline > 0.0)
+                REQUIRE_FALSE(kept);
+        }
     }
     const std::vector<Vec2> few(7);
     REQUIRE(sfm::epipolar_inliers<T>(std::span<const Vec2>{few}, std::span<const Vec2>{few}, 0.002).empty());

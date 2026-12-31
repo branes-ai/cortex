@@ -313,11 +313,29 @@ public:
     /// Scale one observation's residual and Jacobian rows so that its noise is
     /// isotropic with σ `normalized_sigma` (`PixelNoise`). `J.h` stays in
     /// normalized coordinates. A no-op for a camera without a noise model.
+    /// The S10 calibration term is isotropic before the scaling, not after it,
+    /// so with one the rows are scaled by the sum of both covariances: what
+    /// comes out has the variance `measurement_variance()` on both axes.
     template <class Jac>
     void whiten(const CameraObservation<T>& o, Jac& J, Vec2& res) const {
         if (o.camera_index >= opts_.pixel_noise.size())
             return;
-        const auto w = opts_.pixel_noise[o.camera_index].whitener(o.xy);
+        auto w = opts_.pixel_noise[o.camera_index].whitener(o.xy);
+        if (opts_.calib_rot_sigma > T{0}) {
+            using std::sqrt;
+            // W·C·Wᵀ = σ²·I + c²·W·Wᵀ = L·Lᵀ; then √(σ² + c²)·L⁻¹·W whitens C.
+            const T s2 = opts_.normalized_sigma * opts_.normalized_sigma;
+            const T c2 = opts_.calib_rot_sigma * opts_.calib_rot_sigma;
+            const T l00 = sqrt(s2 + c2 * (w[0] * w[0] + w[1] * w[1]));
+            const T l10 = c2 * (w[0] * w[2] + w[1] * w[3]) / l00;
+            const T l11 = sqrt(s2 + c2 * (w[2] * w[2] + w[3] * w[3]) - l10 * l10);
+            const T k = sqrt(s2 + c2);
+            const T a0 = w[0] / l00, a1 = w[1] / l00;
+            w[2] = k * (w[2] - l10 * a0) / l11;
+            w[3] = k * (w[3] - l10 * a1) / l11;
+            w[0] = k * a0;
+            w[1] = k * a1;
+        }
         const auto rows = [&w](auto& m) {
             for (std::size_t b = 0; b < 3; ++b) {
                 const T x = m(0, b), y = m(1, b);

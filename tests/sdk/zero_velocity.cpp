@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -78,6 +79,33 @@ TEST_CASE("S8 does not fire on a constant-velocity glide", "[sdk][msckf][s8]") {
     REQUIRE_FALSE(r.vision_still);
     REQUIRE_FALSE(r.still);
     REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(10.0, 0.5));
+}
+
+TEST_CASE("S8 does not take the first moving frame for track noise", "[sdk][msckf][s8]") {
+    // At rest, then 2 px in the last frame: the one-frame displacement equals
+    // the one over the window, so subtracting that frame's would leave zero.
+    s8::Detector<T> d;
+    feed_gyro(d, 0.0, 0.0);
+    for (int f = 0; f <= 5; ++f) {
+        std::vector<branes::sdk::FrontendObservation<T>> obs(30);
+        for (std::size_t i = 0; i < obs.size(); ++i) {
+            obs[i].feature_id = i;
+            obs[i].u = 10.0 * static_cast<T>(i) + (f == 5 ? 2.0 : 0.0);
+        }
+        d.push_frame(obs);
+    }
+    const auto r = d.check();
+    REQUIRE(r.imu_still);
+    REQUIRE_THAT(r.disparity_px, Catch::Matchers::WithinAbs(2.0, 1e-9));
+    REQUIRE_FALSE(r.still);
+}
+
+TEST_CASE("S8 rejects a window too short to tell motion from noise", "[sdk][msckf][s8]") {
+    for (const std::size_t frames : {std::size_t{0}, std::size_t{1}}) {
+        s8::Options<T> opt;
+        opt.frames = frames;
+        REQUIRE_THROWS_AS(s8::Detector<T>(opt), std::invalid_argument);
+    }
 }
 
 TEST_CASE("S8 does not fire while the rate changes", "[sdk][msckf][s8]") {

@@ -48,6 +48,7 @@
 #include <branes/tools/ideal_tracks.hpp>
 #include <branes/tools/invariant_backend_adapter.hpp>
 #include <branes/tools/observability_ledger.hpp>
+#include <branes/tools/parse_number.hpp>
 #include <branes/tools/pose_consistency.hpp>
 #include <branes/tools/stage_type_presets.hpp>
 #include <branes/tools/tum_trajectory.hpp>
@@ -163,16 +164,24 @@ CalibrationError calibration_error_of(const std::vector<std::pair<std::string, d
     return e;
 }
 
+/// The cam0 intrinsics the filter is given: the calibrated ones, times the
+/// injected focal-length error.
+branes::math::cameras::PinholeRadtanCamera<T> filter_camera(const CalibrationError& e) {
+    const auto k = euroc_cam0().intrinsics;
+    const auto& d = k.radtan();
+    return {k.fx() * e.focal_scale, k.fy() * e.focal_scale, k.cx(), k.cy(), d.k1, d.k2, d.p1, d.p2};
+}
+
 /// Apply one --set override. Returns false for a key it does not know.
 bool apply_override(branes::sdk::FrontendParams& fe, VioConfig& cfg, const std::string& key, double v) {
     if (key == "levels")
-        fe.pyramid_levels = static_cast<int>(v);
+        fe.pyramid_levels = branes::tools::to_integer(key, v, 1, 16);
     else if (key == "window_half")
-        fe.klt.window_half = static_cast<int>(v);
+        fe.klt.window_half = branes::tools::to_integer(key, v, 1, 100);
     else if (key == "fast")
         fe.fast_threshold = v;
     else if (key == "features")
-        fe.target_features = static_cast<std::size_t>(v);
+        fe.target_features = static_cast<std::size_t>(branes::tools::to_integer(key, v, 1));
     else if (key == "min_dist")
         fe.min_feature_distance = v;
     else if (key == "fb")
@@ -182,7 +191,7 @@ bool apply_override(branes::sdk::FrontendParams& fe, VioConfig& cfg, const std::
     else if (key == "clip")
         fe.klt.clip_window = v != 0.0;
     else if (key == "clones")
-        cfg.max_clones = static_cast<int>(v);
+        cfg.max_clones = branes::tools::to_integer(key, v, 2);
     else if (key == "fej")
         cfg.first_estimate_jacobians = v != 0.0;
     else if (key == "zupt")
@@ -194,7 +203,7 @@ bool apply_override(branes::sdk::FrontendParams& fe, VioConfig& cfg, const std::
     else if (key == "eq")
         fe.equalize = v != 0.0;
     else if (key == "slam")
-        cfg.max_slam_landmarks = static_cast<int>(v);
+        cfg.max_slam_landmarks = branes::tools::to_integer(key, v, 0);
     else if (key == "min_parallax")
         cfg.min_parallax_deg = v;
     else if (key == "calibrate")
@@ -397,7 +406,7 @@ Args parse(int argc, char** argv) {
                 VioConfig cfg;
                 if (eq == std::string::npos)
                     throw std::invalid_argument("--set: '" + kv + "' is not KEY=VALUE");
-                const double val = std::stod(kv.substr(eq + 1));
+                const double val = branes::tools::parse_number("--set " + kv.substr(0, eq), kv.substr(eq + 1));
                 CalibrationError ce;
                 if (!apply_override(fe, cfg, kv.substr(0, eq), val) && !apply_override(ce, kv.substr(0, eq), val))
                     throw std::invalid_argument("--set: unknown key '" + kv.substr(0, eq) + "'");
@@ -1107,15 +1116,7 @@ bool run_euroc(const Args& args,
     for (auto& image : images)
         image.t_s += 1e-3 * calib_error.td_ms;
     typename Backend::CameraCalibration cal;
-    const auto& k = cam0.intrinsics;
-    cal.intrinsics = branes::math::cameras::PinholeRadtanCamera<T>(k.fx() * calib_error.focal_scale,
-                                                                   k.fy() * calib_error.focal_scale,
-                                                                   k.cx(),
-                                                                   k.cy(),
-                                                                   k.radtan().k1,
-                                                                   k.radtan().k2,
-                                                                   k.radtan().p1,
-                                                                   k.radtan().p2);
+    cal.intrinsics = filter_camera(calib_error);
     cal.extrinsics.R_imu_cam = cam0.R_imu_cam;
     cal.extrinsics.p_imu_cam = cam0.p_imu_cam;
 
@@ -1145,7 +1146,8 @@ bool run_euroc(const Args& args,
             imu_idx = end;
         }
         if (ideal) {
-            const auto obs = ideal->observe(t);
+            // Seen at the exposure, stamped with the injected offset.
+            const auto obs = ideal->observe(t - 1e-3 * calib_error.td_ms);
             ideal_obs = obs.size();
             est.backend().process_camera(t, std::span<const FrontendObservation<T>>{obs});
         } else {
@@ -1511,8 +1513,10 @@ int main(int argc, char** argv) {
         auto stream = open("run.jsonl");
         auto frames = args.video ? open("frames.jsonl") : std::ofstream{};
         RunResult r;
-        const auto taps = args.invariant ? std::make_unique<RunTaps>()
-                                         : make_taps(args, "EuRoC " + args.dataset, euroc_cam0().intrinsics);
+        const auto taps =
+            args.invariant
+                ? std::make_unique<RunTaps>()
+                : make_taps(args, "EuRoC " + args.dataset, filter_camera(calibration_error_of(args.overrides)));
         const auto& rec = taps->recorder;
         VioConfig cfg = config_of(args);
         cfg.prefer_dynamic_init = args.prefer_dynamic;

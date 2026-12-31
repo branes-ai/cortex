@@ -28,6 +28,7 @@
 #include <cstdint>
 #include <map>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -54,7 +55,10 @@ public:
                     double outlier_px = 3.0)
         : poses_(std::move(gt), camera, T_imu_cam), cam_(camera),
           updater_({sdk::msckf::CameraExtrinsics<double>{T_imu_cam.rotation(), T_imu_cam.translation()}}),
-          window_(window), outlier_px_(outlier_px) {}
+          window_(window), outlier_px_(outlier_px) {
+        if (window_ < 3)
+            throw std::invalid_argument("TrackErrorMeter: a span needs at least 3 observations");
+    }
 
     /// One frame's front-end observations. Frames the ground truth does not
     /// cover are skipped, ending every open span.
@@ -88,8 +92,10 @@ public:
         TrackErrorSummary out;
         out.tracks = sigma_.size();
         out.failed = failed_;
-        if (sigma_.empty())
+        if (sigma_.empty()) {
+            out.outlier_share = failed_ > 0 ? 1.0 : 0.0;
             return out;
+        }
         std::size_t obs = 0, bad = failed_, dof = 0;
         double sse = 0.0;
         std::vector<double> s;

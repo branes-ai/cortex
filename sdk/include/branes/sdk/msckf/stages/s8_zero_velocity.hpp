@@ -24,7 +24,8 @@
 //   translation, which moves the features, but a pure rotation moves them as
 //   well, and the IMU's test rejects that. Track noise displaces a feature as
 //   much over one frame as over five, while motion adds up, so the one-frame
-//   median is taken out in quadrature. Without that, 1 px of noise (1.7 px of
+//   median is taken out in quadrature: the smallest of the window's, so that a
+//   motion starting in its last frame is not taken for noise. Without that, 1 px of noise (1.7 px of
 //   median displacement) hid every rest, and the free velocity diverged.
 // On the 11 EuRoC sequences the pair fired at none of the 24,353 frames whose
 // ground truth moves faster than 0.05 m/s, and at 47–78 % of the frames at
@@ -45,6 +46,7 @@
 #include <cstdint>
 #include <deque>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -55,7 +57,7 @@ struct Options {
     std::size_t imu_samples = 50;     ///< the IMU test's window (0.25 s at 200 Hz)
     std::size_t gyro_lowpass = 10;    ///< block length of the low-pass (50 ms: 20 Hz)
     T max_rate_variation = T(0.008);  ///< rad/s: at rest on EuRoC 0.001–0.005, moving ≥ 0.010
-    std::size_t frames = 5;           ///< the disparity is measured over this many frames back (0.25 s at 20 Hz)
+    std::size_t frames = 5;           ///< the disparity is over this many frames back, ≥ 2 (0.25 s at 20 Hz)
     T max_disparity_px = T{1};        ///< median feature displacement over those frames, pixels
     std::size_t min_features = 10;    ///< features seen in both frames, else no visual verdict (not still)
     T velocity_sigma = T(0.01);       ///< m/s: σ of the v = 0 pseudo-measurement, per axis
@@ -69,7 +71,7 @@ struct Diagnostics {
     bool vision_still = false;
     T rate_variation = T{0};   ///< rad/s
     T disparity_px = T{0};     ///< median over `frames`, less the noise, pixels
-    T noise_px = T{0};         ///< median over one frame: what the track noise alone displaces
+    T noise_px = T{0};         ///< smallest one-frame median: what the track noise alone displaces
     std::size_t features = 0;  ///< features the disparity is the median of
 };
 
@@ -80,7 +82,10 @@ class Detector {
 public:
     using Vec3 = math::lie::detail::Vec<T, 3>;
 
-    explicit Detector(const Options<T>& opt = {}) : opt_(opt) {}
+    explicit Detector(const Options<T>& opt = {}) : opt_(opt) {
+        if (opt_.frames < 2)  // over one frame, motion and track noise look the same
+            throw std::invalid_argument("s8_zero_velocity::Detector: frames must be at least 2");
+    }
 
     void reset() {
         gyro_.clear();
@@ -116,8 +121,7 @@ public:
             const auto [n, across] = median_displacement(frames_.front(), frames_.back());
             d.features = n;
             if (n >= opt_.min_features) {
-                const auto [m, step] = median_displacement(frames_[frames_.size() - 2], frames_.back());
-                d.noise_px = m >= opt_.min_features ? std::min(step, across) : T{0};
+                d.noise_px = std::min(track_noise(), across);
                 d.disparity_px = math::lie::detail::sqrt_(across * across - d.noise_px * d.noise_px);
                 d.vision_still = d.disparity_px <= opt_.max_disparity_px;
             }
@@ -163,6 +167,21 @@ private:
         const auto mid = disp.begin() + static_cast<std::ptrdiff_t>(disp.size() / 2);
         std::nth_element(disp.begin(), mid, disp.end());
         return {disp.size(), *mid};
+    }
+
+    /// The smallest one-frame median displacement in the window: track noise is
+    /// in every frame, a motion that has just begun only in the last ones.
+    [[nodiscard]] T track_noise() const {
+        bool any = false;
+        T least = T{0};
+        for (std::size_t i = 1; i < frames_.size(); ++i) {
+            const auto [n, step] = median_displacement(frames_[i - 1], frames_[i]);
+            if (n >= opt_.min_features && (!any || step < least)) {
+                least = step;
+                any = true;
+            }
+        }
+        return least;
     }
 
     /// The std (max over axes) of the means of consecutive blocks of
