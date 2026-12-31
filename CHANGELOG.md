@@ -56,6 +56,14 @@ generates entries automatically from Conventional Commits on `main`.
   and Phase 3 (VIO). See [`docs/sessions/2026-05-24-phase-1-mvp-complete.md`](docs/sessions/2026-05-24-phase-1-mvp-complete.md).
 - **2026-05-22 — Phase 0 (foundation) complete.** Build system, CI, release
   flow, dev-environment scripts. See [`docs/arch/phase0-foundation/README.md`](docs/arch/phase0-foundation/README.md).
+## [0.86.1](https://github.com/branes-ai/cortex/compare/v0.86.0...v0.86.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cv:** let the klt window change brightness between frames ([#626](https://github.com/branes-ai/cortex/issues/626)) ([e82a6f8](https://github.com/branes-ai/cortex/commit/e82a6f8a882a43eb0bc70b8fd6bc7256584272a9))
+* **vio:** close the euroc accuracy gap to openvins stage by stage ([#625](https://github.com/branes-ai/cortex/issues/625)) ([541e75d](https://github.com/branes-ai/cortex/commit/541e75d822eb53b35b0cddf00644d2b082a64895))
+
 ## [0.86.0](https://github.com/branes-ai/cortex/compare/v0.85.0...v0.86.0) (2026-12-11)
 
 
