@@ -165,7 +165,8 @@ forward-backward check, which ends the track.
 | after | **1.08×** | **1.05×** | **0.88×** | 1.4× |
 | after, 10 / 14 clones | 1.1× / 1.1× | 1.1× / 1.1× | 0.95× / 0.87× | 1.2× / 1.2× |
 
-It costs about 4% per frame. Two things did not help and are not in: aligning every
+It costs 3–8% per frame at the median, and 5–6 ms on the slowest frames (p99 37–39 → 42–45 ms
+with gcc, budget 75 ms). Two things did not help and are not in: aligning every
 track again to the patch it was first seen as (1.43× and 1.69×), and equalizing the
 histogram, a global cure for a local change.
 
