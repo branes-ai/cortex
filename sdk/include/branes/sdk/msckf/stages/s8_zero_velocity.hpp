@@ -177,7 +177,8 @@ private:
         std::vector<T> disp(du.size());
         for (std::size_t k = 0; k < du.size(); ++k)
             disp[k] = math::lie::detail::sqrt_((du[k] - cu) * (du[k] - cu) + (dv[k] - cv) * (dv[k] - cv));
-        return {disp.size(), median(std::move(disp))};
+        const std::size_t count = disp.size();  // before the move: MSVC evaluates the braces out of order
+        return {count, median(std::move(disp))};
     }
 
     /// The smallest one-frame median displacement in the window, about the
