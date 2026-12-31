@@ -250,17 +250,18 @@ TEMPLATE_TEST_CASE(
         worst = std::max(worst, err);
     });
     // Each type tracks the double run to within its own rounding, amplified by
-    // the filter. The bound is absolute: 1000·max(ε_T, ε_double) metres, i.e.
-    // 1000 ulps at the scene's 1 m unit, not ulps of each position. Positions
+    // the filter. The bound is absolute: 2e4·max(ε_T, ε_double) metres, i.e.
+    // 2e4 ulps at the scene's 1 m unit, not ulps of each position. Positions
     // start at 0, and the error does not scale with them: it comes from rounding
     // in the covariance and gain, carried through the updates. max(·, ε_double)
     // is for long double, whose deviation is double's own rounding. Measured
-    // over the 16 cm trajectory: float 1.4e-5 m (bound 1.2e-4), posit32 5.4e-7 m
-    // (bound 7.5e-6), long double 9.0e-15 m (bound 2.2e-13).
+    // over the 16 cm trajectory: float 7.7e-4 m (bound 2.4e-3), posit32 1.2e-4 m
+    // (bound 1.5e-4), long double 7.0e-13 m (bound 4.4e-12). An R of 1 px and
+    // in-state landmarks amplify it 50 to 200 times more than the 4.6 px R did.
     const double eps =
         std::max(static_cast<double>(std::numeric_limits<S>::epsilon()), std::numeric_limits<double>::epsilon());
     INFO("worst |p - p_double| " << worst << " m");
-    REQUIRE(worst <= 1e3 * eps);
+    REQUIRE(worst <= 2e4 * eps);
     REQUIRE(max_clones_seen > 1);
     REQUIRE(max_clones_seen <= static_cast<std::size_t>(cfg.max_clones));
     INFO("updates " << updates << ", accepted " << accepted);

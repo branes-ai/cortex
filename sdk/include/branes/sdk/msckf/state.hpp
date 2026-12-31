@@ -8,8 +8,9 @@
 // Error-state layout (world-centric, R = R_world_imu, right perturbation
 // R ← R·Exp(δθ)):
 //   [ δθ(3) δp(3) δv(3) δbg(3) δba(3) | (opt) per cam: δθ_ic(3) δp_ic(3)
-//     | per clone: δθ_c(3) δp_c(3) ... ]
-// so the covariance is (15 + 6·#cams_calibrated + 6·#clones) square. The
+//     | per clone: δθ_c(3) δp_c(3) ... | (opt) per landmark: δp_f(3) ... ]
+// so the covariance is (15 + 6·#cams_calibrated + 6·#clones + 3·#landmarks)
+// square. The
 // optional per-camera calibration block (S10 online extrinsics) sits right
 // after the IMU and is absent unless `enable_calibration` was called.
 //
@@ -29,6 +30,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -48,6 +50,7 @@ struct State {
     static constexpr std::size_t kBa = 12;
     static constexpr std::size_t kImuDim = 15;
     static constexpr std::size_t kCloneDim = 6;
+    static constexpr std::size_t kLandmarkDim = 3;
     /// Per-camera online-calibration error-state block: extrinsic rotation
     /// δθ_ic(3) + translation δp_ic(3). Optional (S10) — present only when
     /// online extrinsic estimation is enabled (see `enable_calibration`).
@@ -60,6 +63,34 @@ struct State {
         SO3 R{};
         Vec3 p{};
         double timestamp = 0.0;
+        /// The first estimate (FEJ): what every Jacobian of this clone is taken
+        /// at while `has_first` holds. Updates move R and p, never these.
+        bool has_first = false;
+        SO3 R_first{};
+        Vec3 p_first{};
+        [[nodiscard]] const SO3& lin_R() const {
+            return has_first ? R_first : R;
+        }
+        [[nodiscard]] const Vec3& lin_p() const {
+            return has_first ? p_first : p;
+        }
+    };
+
+    /// The navigation state's first estimate at the filter clock: its value as
+    /// propagated there, before any measurement update at that time.
+    struct NavFirst {
+        SO3 R{};
+        Vec3 p{};
+        Vec3 v{};
+    };
+
+    /// A feature kept in the state (S7): its world position and, with FEJ, its
+    /// first estimate. Error state δp (3), additive.
+    struct Landmark {
+        std::uint64_t id = 0;
+        Vec3 p{};
+        Vec3 p_first{};
+        int gated = 0;  ///< consecutive frames its observation failed the χ² gate
     };
 
     /// One camera's estimated extrinsics (camera pose in the IMU frame) when
@@ -83,6 +114,27 @@ struct State {
     /// bit-for-bit the fixed-calibration filter (the S10 term is inert).
     std::vector<CalibState> calib;
     std::vector<Clone> clones;
+    /// In-state landmarks (S7), after the clones in the error state. Empty
+    /// unless the backend keeps SLAM features.
+    std::vector<Landmark> landmarks;
+    /// First-estimates Jacobians (Huang, Mourikis & Roumeliotis 2010; Li &
+    /// Mourikis 2013): linearize S2 and S6 at each state's first estimate, so
+    /// that the updates' motion of the mean gives no spurious information along
+    /// global yaw and position. Off, every Jacobian is at the current mean.
+    bool fej = false;
+    bool has_nav_first = false;
+    NavFirst nav_first{};
+    /// Where the navigation state's Jacobians are taken: its first estimate with
+    /// FEJ, else the current mean. The unobservable directions are at these too.
+    [[nodiscard]] const SO3& lin_R() const {
+        return fej && has_nav_first ? nav_first.R : R;
+    }
+    [[nodiscard]] const Vec3& lin_p() const {
+        return fej && has_nav_first ? nav_first.p : p;
+    }
+    [[nodiscard]] const Vec3& lin_v() const {
+        return fej && has_nav_first ? nav_first.v : v;
+    }
     Cov cov;  ///< joint error-state covariance (representation-policy), dim() square
 
     /// Construct with an initial IMU covariance (15×15 by default).
@@ -96,7 +148,11 @@ struct State {
         return kCalibBlock * calib.size();
     }
     [[nodiscard]] std::size_t dim() const {
-        return kImuDim + calib_dim() + kCloneDim * clones.size();
+        return kImuDim + calib_dim() + kCloneDim * clones.size() + kLandmarkDim * landmarks.size();
+    }
+    /// Error-state offset of landmark `i`'s δp block (after the clones).
+    [[nodiscard]] std::size_t landmark_offset(std::size_t i) const {
+        return kImuDim + calib_dim() + kCloneDim * clones.size() + kLandmarkDim * i;
     }
     /// Error-state offset of camera `j`'s calibration block (right after the IMU).
     [[nodiscard]] std::size_t calib_offset(std::size_t j) const {

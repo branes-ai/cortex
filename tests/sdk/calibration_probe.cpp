@@ -73,38 +73,108 @@ TEST_CASE("S10 end-to-end: with perfect calibration and exact sensors the world 
     REQUIRE(sw.budget_r_inflation_1deg < 6.0);
 }
 
-// #551: with camera and IMU noise matched to what the filter assumes, the
-// body-frame MSCKF is over-confident, and the cause is the yaw observability
-// leak (#212): yaw is unobservable, yet its σ collapses from the prior while the
-// error it should cover grows. This pins the defect as a characterization; a
-// fix (or the R-IEKF taking over as the reference, #347) flips both checks.
-TEST_CASE("S10 matched-noise control: the body-frame MSCKF leaks information into yaw",
-          "[sdk][s10][calibration][slow][nightly]") {
-    std::vector<T> nees, pos;
-    for (const std::uint32_t seed : {1u, 2u, 3u}) {
-        const auto r = ev::matched_noise_control<T>(seed);
-        INFO("seed " << seed << ": pose NEES " << r.nees << " (rp " << r.nees_rp << ", yaw " << r.nees_yaw << ", pos "
-                     << r.nees_pos << "), yaw sigma " << r.yaw_sigma_first << " -> " << r.yaw_sigma_last << " rad, ATE "
-                     << r.ate << " m");
+namespace {
+
+struct Control {
+    T rp, yaw, pos, ate, yaw_kept;  // medians over the seeds; yaw_kept = last / first yaw sigma
+};
+
+Control control(const branes::sdk::VioConfig& cfg, double coast_s = 0.4, T r_sigma_scale = 1.0) {
+    std::vector<T> v[5];
+    for (const std::uint32_t seed : {1u, 2u, 3u, 4u, 5u}) {
+        const auto r = ev::matched_noise_control<T>(
+            seed, 1.0, ev::SyntheticConfig<T>{}.onset_s, true, true, cfg, coast_s, r_sigma_scale);
         REQUIRE(r.frames > 100);
-        CHECK(r.ate < 0.5);  // it still tracks: the defect is the covariance
-        // The leak signature: an unobservable direction gained information.
-        CHECK(r.yaw_sigma_last < r.yaw_sigma_first / 3);
-        nees.push_back(r.nees_yaw);
-        pos.push_back(r.nees_pos);
+        const T x[5] = {r.nees_rp, r.nees_yaw, r.nees_pos, r.ate, r.yaw_sigma_last / r.yaw_sigma_first};
+        for (std::size_t k = 0; k < 5; ++k)
+            v[k].push_back(x[k]);
     }
-    // Position is gauge too, but its σ stays near the prior and is mostly honest:
-    // seeds 1–3 measure 5.1, 1.9 and 12.8 against 3 (2.8, 1.7 and 1.3 under the
-    // 5-per-dof gate before #481; over seeds 1–10 the median is 2.0). The bound
-    // is on the median, 2× the dof.
-    std::sort(pos.begin(), pos.end());
-    CHECK(pos[pos.size() / 2] < 6.0);
-    // Median yaw NEES; consistent ≈ 1. Seeds 1–3 measure 5.6, 2.0 and 112. The
-    // bound asks for at least 1.5× the dof. Until #609 this was the 6-DoF pose
-    // NEES (seeds 1–3: 23.5, 10.6, 112), which also carried the seed's
-    // roll/pitch over-confidence; with the window's tilt-bias prior roll/pitch
-    // read 1.8, 2.5 and 15 against 2, the pose NEES 7.3, 4.6 and 143, and what
-    // is left over-confident is the yaw.
-    std::sort(nees.begin(), nees.end());
-    CHECK(nees[nees.size() / 2] > 1.5);
+    for (auto& x : v)
+        std::sort(x.begin(), x.end());
+    return {v[0][2], v[1][2], v[2][2], v[3][2], v[4][2]};
+}
+
+}  // namespace
+
+// #551, #606: camera and IMU noise matched to what the filter assumes. Yaw is
+// unobservable, so its sigma must not fall. Medians over seeds 1-8, targets
+// (2, 1, 3):
+//                          rp    yaw   pos   yaw sigma kept   ATE
+//   MSCKF, no FEJ          2.0   5.2   0.5   0.13-0.43        0.070 m
+//   MSCKF, FEJ             2.1   0.0   0.1   0.99             0.033 m
+//   FEJ and S7             1.7   0.0   0.0   0.99             0.014 m
+//   S7 without FEJ         4.5   717   0.3   0.01             0.052 m
+// Those ran with R isotropic in undistorted coordinates. With R taken through
+// the lens (noise_through_distortion, shipped) every ATE halves: seeds 1-5 give
+// 0.045, 0.016 and 0.008 m for the first three rows.
+TEST_CASE("S10 matched-noise control: FEJ keeps the yaw uncertainty and S7 adds accuracy",
+          "[sdk][s10][calibration][fej][slow][nightly]") {
+    branes::sdk::VioConfig shipped;
+    auto msckf = shipped;
+    msckf.max_slam_landmarks = 0;
+    auto no_fej = msckf;
+    no_fej.first_estimate_jacobians = false;
+
+    const auto a = control(no_fej), b = control(msckf), c = control(shipped);
+    INFO("no FEJ: rp " << a.rp << " yaw " << a.yaw << " kept " << a.yaw_kept << " ATE " << a.ate);
+    INFO("FEJ:    rp " << b.rp << " yaw " << b.yaw << " kept " << b.yaw_kept << " ATE " << b.ate);
+    INFO("+ S7:   rp " << c.rp << " yaw " << c.yaw << " kept " << c.yaw_kept << " ATE " << c.ate);
+    CHECK(a.yaw_kept < 0.5);  // the leak
+    CHECK(a.yaw > 1.0);
+    for (const auto& r : {b, c}) {
+        CHECK(r.yaw_kept > 0.9);
+        CHECK(r.yaw < 1.5);
+        CHECK(r.rp < 4.0);
+        CHECK(r.pos < 3.0);
+        CHECK(r.ate < 0.75 * a.ate);
+    }
+    CHECK(c.ate < b.ate);
+}
+
+// Landmarks that stay in the state gather the spurious yaw information of every
+// frame, so S7 needs FEJ far more than the MSCKF update does.
+TEST_CASE("S10 matched-noise control: S7 without FEJ collapses the yaw uncertainty",
+          "[sdk][s10][calibration][fej][slow][nightly]") {
+    branes::sdk::VioConfig cfg;
+    cfg.first_estimate_jacobians = false;
+    const auto r = control(cfg);
+    INFO("yaw NEES " << r.yaw << ", kept " << r.yaw_kept);
+    CHECK(r.yaw_kept < 0.05);
+    CHECK(r.yaw > 50.0);
+}
+
+// S6: what an R that is too wide costs. The filter shipped with 0.01 normalized
+// (4.6 px) against tracks of about 1 px, to survive the outliers S4 let through.
+TEST_CASE("S10 matched-noise control: an R of 4.6 px against 1 px tracks costs accuracy",
+          "[sdk][s10][calibration][slow][nightly]") {
+    const branes::sdk::VioConfig cfg;
+    const auto m = control(cfg), w = control(cfg, 0.4, 4.6);
+    INFO("ATE matched " << m.ate << ", 4.6 px " << w.ate << "; yaw kept " << m.yaw_kept << ", " << w.yaw_kept);
+    CHECK(w.ate > 1.1 * m.ate);
+}
+
+// S0/S6: the pixels carry isotropic noise and the lens bends it. With R isotropic
+// in undistorted coordinates the true pixel sigma was not the best one: 4.6 px
+// scored better than 1 px on 1 px tracks (0.009 against 0.014 m), which a filter
+// told the truth must not do.
+TEST_CASE("S10 matched-noise control: R that ignores the lens distortion costs accuracy",
+          "[sdk][s10][calibration][noise][slow][nightly]") {
+    const branes::sdk::VioConfig cfg;
+    auto isotropic = cfg;
+    isotropic.noise_through_distortion = false;
+    const auto lens = control(cfg), iso = control(isotropic);
+    INFO("ATE through the lens " << lens.ate << ", isotropic " << iso.ate);
+    CHECK(iso.ate > 1.3 * lens.ate);
+}
+
+// The known limit of FEJ: after 1.5 s without an image the first corrections are
+// tenths of a radian and the first estimates are a bad place to linearize.
+// Pinned so that an improvement shows.
+TEST_CASE("S10 matched-noise control: a long coast before the first image is not covered",
+          "[sdk][s10][calibration][fej][slow][nightly]") {
+    const branes::sdk::VioConfig cfg;
+    const auto coast = control(cfg, 1.5), held = control(cfg);
+    INFO("ATE " << coast.ate << " against " << held.ate << ", rp NEES " << coast.rp);
+    CHECK(coast.ate > 3.0 * held.ate);
+    CHECK(coast.rp > 5.0);
 }

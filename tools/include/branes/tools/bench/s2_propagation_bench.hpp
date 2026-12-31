@@ -597,15 +597,15 @@ struct S2PropagationBench {
         };
         for (std::size_t i = 0; i < 3; ++i)
             N(State<T>::kPos + i, i) = T{1};
-        put(State<T>::kTheta, 3, s.R.inverse() * z);
-        put(State<T>::kPos, 3, zx(s.p));
-        put(State<T>::kVel, 3, zx(s.v));
+        put(State<T>::kTheta, 3, s.lin_R().inverse() * z);
+        put(State<T>::kPos, 3, zx(s.lin_p()));
+        put(State<T>::kVel, 3, zx(s.lin_v()));
         for (std::size_t c = 0; c < s.clones.size(); ++c) {
             const std::size_t off = s.clone_offset(c);
             for (std::size_t i = 0; i < 3; ++i)
                 N(off + 3 + i, i) = T{1};
-            put(off, 3, s.clones[c].R.inverse() * z);
-            put(off + 3, 3, zx(s.clones[c].p));
+            put(off, 3, s.clones[c].lin_R().inverse() * z);
+            put(off + 3, 3, zx(s.clones[c].lin_p()));
         }
         return N;
     }

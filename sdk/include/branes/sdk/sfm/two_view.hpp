@@ -359,6 +359,53 @@ void decompose_essential(const Mat3<T>& E, Mat3<T>& R0, Mat3<T>& R1, Vec3<T>& t)
     t = Vec3<T>{{U(0, 2), U(1, 2), U(2, 2)}};
 }
 
+/// The correspondences (ascending indices) that agree with one essential matrix
+/// to within `threshold` (Sampson distance, normalized units): the largest
+/// consensus RANSAC finds. Outlier rejection only, with no pose or cheirality,
+/// so it stays usable where the pose is not: at a small or zero baseline.
+template <math::Scalar T>
+[[nodiscard]] std::vector<std::size_t> epipolar_inliers(std::span<const Vec2<T>> x0,
+                                                        std::span<const Vec2<T>> x1,
+                                                        T threshold,
+                                                        std::size_t max_iterations = 200,
+                                                        double confidence = 0.99) {
+    const std::size_t n = x0.size();
+    std::vector<std::size_t> best;
+    if (n != x1.size() || n < 8)
+        return best;
+    std::uint64_t rng = 0x2545F4914F6CDD1DULL ^ static_cast<std::uint64_t>(n);  // deterministic, as below
+    auto next = [&rng](std::size_t m) {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        return static_cast<std::size_t>((rng >> 33) % m);
+    };
+    std::array<std::size_t, 8> sample{};
+    std::size_t needed = max_iterations;
+    for (std::size_t it = 0; it < needed; ++it) {
+        for (std::size_t s = 0; s < 8; ++s) {
+            bool dup = true;
+            while (dup) {
+                sample[s] = next(n);
+                dup = false;
+                for (std::size_t q = 0; q < s; ++q)
+                    dup = dup || sample[q] == sample[s];
+            }
+        }
+        Mat3<T> E;
+        if (!detail::essential_8point<T>(x0, x1, std::span<const std::size_t>{sample}, E))
+            continue;
+        std::vector<std::size_t> in;
+        for (std::size_t k = 0; k < n; ++k)
+            if (detail::sampson_squared<T>(E, x0[k], x1[k]) < threshold * threshold)
+                in.push_back(k);
+        if (in.size() > best.size()) {
+            best = std::move(in);
+            needed = detail::ransac_iterations(
+                static_cast<double>(best.size()) / static_cast<double>(n), 8, confidence, max_iterations);
+        }
+    }
+    return best;
+}
+
 /// Estimate the relative pose from matched normalized correspondences x0[k]↔x1[k].
 /// Returns the cheirality-consistent (R, t-direction) plus triangulated inliers.
 template <math::Scalar T>

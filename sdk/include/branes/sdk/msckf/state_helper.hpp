@@ -32,15 +32,24 @@ struct StateHelper {
     static void augment_clone(State<T, Cov>& s) {
         using St = State<T, Cov>;
         const std::size_t d = s.dim();
+        const std::size_t c = s.landmark_offset(0);  // the clone goes after the clones, before the landmarks
         DynMat<T> G(d + St::kCloneDim, d);
         for (std::size_t i = 0; i < d; ++i)
-            G(i, i) = T{1};  // top block: identity (existing error states)
+            G(i < c ? i : i + St::kCloneDim, i) = T{1};  // the existing error states
         for (std::size_t i = 0; i < 3; ++i) {
-            G(d + i, St::kTheta + i) = T{1};    // clone δθ_c = δθ
-            G(d + 3 + i, St::kPos + i) = T{1};  // clone δp_c = δp
+            G(c + i, St::kTheta + i) = T{1};    // clone δθ_c = δθ
+            G(c + 3 + i, St::kPos + i) = T{1};  // clone δp_c = δp
         }
         s.cov.transform(G);
-        s.clones.push_back({s.R, s.p, s.timestamp});
+        typename St::Clone clone{s.R, s.p, s.timestamp};
+        if (s.fej) {
+            // The clone's first estimate is the pose's: as propagated here,
+            // before the updates this frame may already have made.
+            clone.has_first = true;
+            clone.R_first = s.lin_R();
+            clone.p_first = s.lin_p();
+        }
+        s.clones.push_back(clone);
     }
 
     /// Drop clone `idx`: delete its 6 error-state rows/cols (a principal
@@ -97,7 +106,24 @@ struct StateHelper {
             s.clones[c].R = s.clones[c].R * SO3::exp(slice3(dx, off));
             s.clones[c].p = s.clones[c].p + slice3(dx, off + 3);
         }
+        for (std::size_t l = 0; l < s.landmarks.size(); ++l)
+            s.landmarks[l].p = s.landmarks[l].p + slice3(dx, s.landmark_offset(l));
         return dx;
+    }
+
+    /// Drop landmark `idx` from the state (its 3 rows and columns of P).
+    template <class Cov>
+    static void marginalize_landmark(State<T, Cov>& s, std::size_t idx) {
+        using St = State<T, Cov>;
+        assert(idx < s.landmarks.size() && "marginalize_landmark: index out of range");
+        const std::size_t off = s.landmark_offset(idx);
+        std::vector<std::size_t> keep;
+        keep.reserve(s.dim());
+        for (std::size_t i = 0; i < s.dim(); ++i)
+            if (i < off || i >= off + St::kLandmarkDim)
+                keep.push_back(i);
+        s.cov.marginalize(keep);
+        s.landmarks.erase(s.landmarks.begin() + static_cast<std::ptrdiff_t>(idx));
     }
 
 private:

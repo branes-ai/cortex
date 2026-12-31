@@ -34,6 +34,7 @@
 
 #include <branes/cv/image.hpp>
 #include <branes/math/lie/so3.hpp>
+#include <branes/sdk/msckf/camera_updater.hpp>
 #include <branes/sdk/msckf/state.hpp>
 
 #include <nlohmann/json.hpp>
@@ -373,8 +374,20 @@ template <math::Scalar T>
     for (const auto& c : s.calib)
         j["calib"].push_back({{"R_imu_cam", pack(c.R_imu_cam)}, {"p_imu_cam", pack(c.p_imu_cam)}});
     j["clones"] = json::array();
-    for (const auto& c : s.clones)
+    for (const auto& c : s.clones) {
         j["clones"].push_back({{"R", pack(c.R)}, {"p", pack(c.p)}, {"timestamp", pack_num(c.timestamp)}});
+        if (c.has_first) {
+            j["clones"].back()["R_first"] = pack(c.R_first);
+            j["clones"].back()["p_first"] = pack(c.p_first);
+        }
+    }
+    // Written only when present, so fixtures without FEJ or S7 keep their bytes.
+    if (s.fej)
+        j["fej"] = true;
+    if (s.has_nav_first)
+        j["nav_first"] = {{"R", pack(s.nav_first.R)}, {"p", pack(s.nav_first.p)}, {"v", pack(s.nav_first.v)}};
+    for (const auto& l : s.landmarks)
+        j["landmarks"].push_back({{"id", l.id}, {"p", pack(l.p)}, {"p_first", pack(l.p_first)}, {"gated", l.gated}});
     j["P"] = pack(s.cov.P);
     return j;
 }
@@ -390,8 +403,26 @@ template <math::Scalar T>
     s.timestamp = unpack_num(j.at("timestamp"));
     for (const auto& c : j.at("calib"))
         s.calib.push_back({unpack_so3<T>(c.at("R_imu_cam")), unpack_fixed<T, 3>(c.at("p_imu_cam"))});
-    for (const auto& c : j.at("clones"))
+    for (const auto& c : j.at("clones")) {
         s.clones.push_back({unpack_so3<T>(c.at("R")), unpack_fixed<T, 3>(c.at("p")), unpack_num(c.at("timestamp"))});
+        if (c.contains("R_first")) {
+            s.clones.back().has_first = true;
+            s.clones.back().R_first = unpack_so3<T>(c.at("R_first"));
+            s.clones.back().p_first = unpack_fixed<T, 3>(c.at("p_first"));
+        }
+    }
+    s.fej = j.value("fej", false);
+    if (j.contains("nav_first")) {
+        const auto& n = j.at("nav_first");
+        s.has_nav_first = true;
+        s.nav_first = {unpack_so3<T>(n.at("R")), unpack_fixed<T, 3>(n.at("p")), unpack_fixed<T, 3>(n.at("v"))};
+    }
+    if (j.contains("landmarks"))
+        for (const auto& l : j.at("landmarks"))
+            s.landmarks.push_back({l.at("id").get<std::uint64_t>(),
+                                   unpack_fixed<T, 3>(l.at("p")),
+                                   unpack_fixed<T, 3>(l.at("p_first")),
+                                   l.at("gated").get<int>()});
     s.cov.P = unpack_mat<T>(j.at("P"));
     if (s.cov.P.rows != s.dim() || s.cov.P.cols != s.dim())
         throw std::invalid_argument("fixture: covariance does not match the state dimension");
@@ -479,6 +510,27 @@ inline void save(const Fixture& f, const std::filesystem::path& path) {
     f.input = std::move(input);
     f.expected = std::move(output);
     return f;
+}
+
+/// CameraUpdaterOptions::pixel_noise under key "pixel_noise" of `j`, which is
+/// absent when the noise is isotropic (as in every fixture recorded before it).
+template <class T>
+void pack_pixel_noise(json& j, const sdk::msckf::CameraUpdaterOptions<T>& o) {
+    for (const auto& n : o.pixel_noise) {
+        const auto& d = n.distortion;
+        j["pixel_noise"].push_back(
+            json::array({pack(d.k1), pack(d.k2), pack(d.p1), pack(d.p2), pack(d.k3), pack(n.aspect)}));
+    }
+}
+template <class T>
+void unpack_pixel_noise(const json& j, sdk::msckf::CameraUpdaterOptions<T>& o) {
+    o.pixel_noise.clear();
+    if (!j.contains("pixel_noise"))
+        return;
+    for (const auto& n : j.at("pixel_noise")) {
+        const auto x = [&n](std::size_t i) { return unpack_scalar<T>(n.at(i)); };
+        o.pixel_noise.push_back({{x(0), x(1), x(2), x(3), x(4)}, x(5)});
+    }
 }
 
 }  // namespace branes::tools::bench

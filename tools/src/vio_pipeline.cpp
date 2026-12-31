@@ -133,13 +133,103 @@ struct Args {
     // measure each one's effect.
     branes::tools::InvariantBackendAdapter<T>::Options riekf{};
     bool riekf_flag = false;
+    /// --set KEY=VALUE,...: front-end and filter parameters by name, for sweeps.
+    std::vector<std::pair<std::string, double>> overrides;
 };
+
+/// A calibration error put into the EuRoC run on purpose, to measure what the
+/// S10 states the filter does not have (time offset, intrinsics: #332) could
+/// recover. Not filter parameters: the filter is not told about them.
+struct CalibrationError {
+    double td_ms = 0.0;        ///< added to every image timestamp
+    double focal_scale = 1.0;  ///< multiplies cam0's fx and fy
+};
+
+/// Apply one --set override that perturbs the calibration.
+bool apply_override(CalibrationError& e, const std::string& key, double v) {
+    if (key == "td_ms")
+        e.td_ms = v;
+    else if (key == "focal_scale")
+        e.focal_scale = v;
+    else
+        return false;
+    return true;
+}
+
+CalibrationError calibration_error_of(const std::vector<std::pair<std::string, double>>& overrides) {
+    CalibrationError e;
+    for (const auto& [k, v] : overrides)
+        apply_override(e, k, v);
+    return e;
+}
+
+/// Apply one --set override. Returns false for a key it does not know.
+bool apply_override(branes::sdk::FrontendParams& fe, VioConfig& cfg, const std::string& key, double v) {
+    if (key == "levels")
+        fe.pyramid_levels = static_cast<int>(v);
+    else if (key == "window_half")
+        fe.klt.window_half = static_cast<int>(v);
+    else if (key == "fast")
+        fe.fast_threshold = v;
+    else if (key == "features")
+        fe.target_features = static_cast<std::size_t>(v);
+    else if (key == "min_dist")
+        fe.min_feature_distance = v;
+    else if (key == "fb")
+        fe.fb_max_residual = v;
+    else if (key == "ransac")
+        fe.ransac_threshold_px = v;
+    else if (key == "clip")
+        fe.klt.clip_window = v != 0.0;
+    else if (key == "clones")
+        cfg.max_clones = static_cast<int>(v);
+    else if (key == "fej")
+        cfg.first_estimate_jacobians = v != 0.0;
+    else if (key == "zupt")
+        cfg.zero_velocity_update = v != 0.0;
+    else if (key == "distort_r")
+        cfg.noise_through_distortion = v != 0.0;
+    else if (key == "after")
+        cfg.update_after_clone = v != 0.0;
+    else if (key == "eq")
+        fe.equalize = v != 0.0;
+    else if (key == "slam")
+        cfg.max_slam_landmarks = static_cast<int>(v);
+    else if (key == "min_parallax")
+        cfg.min_parallax_deg = v;
+    else if (key == "calibrate")
+        cfg.estimate_extrinsics = v != 0.0;
+    else if (key == "calib_rot_deg")
+        cfg.calib_ext_rot_prior_deg = v;
+    else if (key == "calib_trans_mm")
+        cfg.calib_ext_trans_prior_mm = v;
+    else if (key == "q_scale") {  // scales the noise densities (sigma)
+        cfg.accel_noise_density *= v;
+        cfg.gyro_noise_density *= v;
+        cfg.accel_bias_random_walk *= v;
+        cfg.gyro_bias_random_walk *= v;
+    } else
+        return false;
+    return true;
+}
 
 /// The estimator configuration the flags select (defaults otherwise).
 branes::sdk::FrontendParams frontend_of(const Args& a) {
     branes::sdk::FrontendParams fe;
+    VioConfig unused;
     fe.detect_trackable_only = a.detect_trackable_only;
+    for (const auto& [k, v] : a.overrides)
+        apply_override(fe, unused, k, v);
     return fe;
+}
+
+/// With one truth (--imu gt) the tracks carry exactly the noise the filter is
+/// told (#613): pixel noise when its R goes through the lens, isotropic noise
+/// in undistorted coordinates when it does not (distort_r=0).
+branes::tools::IdealTrackOptions ideal_options(const Args& a, const VioConfig& cfg) {
+    auto o = a.ideal;
+    o.noise_normalized = a.gt_imu && !cfg.noise_through_distortion;
+    return o;
 }
 
 VioConfig config_of(const Args& a) {
@@ -149,6 +239,16 @@ VioConfig config_of(const Args& a) {
     cfg.accel_bias_prior_sigma = a.accel_bias_prior_sigma;
     if (a.camera_sigma_px > 0.0)  // in normalized units through cam0's focal length
         cfg.camera_noise_normalized = a.camera_sigma_px / euroc_cam0().intrinsics.fx();
+    branes::sdk::FrontendParams unused;
+    for (const auto& [k, v] : a.overrides)
+        apply_override(unused, cfg, k, v);
+    // The stage taps have no S7 boundary, so the instruments that follow the
+    // state from one to the next run the filter without in-state landmarks.
+    if ((a.observability_ledger || a.capture_loop || a.live_assert || !a.capture_dir.empty()) &&
+        cfg.max_slam_landmarks > 0) {
+        std::cerr << "vio_pipeline: stage instruments on: running without S7 landmarks\n";
+        cfg.max_slam_landmarks = 0;
+    }
     return cfg;
 }
 
@@ -230,7 +330,6 @@ Args parse(int argc, char** argv) {
             if (x != "gt" && x != "real")
                 throw std::invalid_argument("--imu: real or gt");
             a.gt_imu = x == "gt";
-            a.ideal.noise_normalized = a.gt_imu;  // the true noise is what the filter is told (#613)
         } else if (v == "--tracks" || v == "--track-sigma" || v == "--camera-sigma-px" || v == "--track-seed" ||
                    v == "--track-depth") {
             // A missing value is an error, not a silent fall back to the KLT run.
@@ -289,7 +388,22 @@ Args parse(int argc, char** argv) {
                 throw std::invalid_argument("--accel-bias-prior-sigma needs a sigma >= 0");
         } else if (v == "--detect-trackable-only")
             a.detect_trackable_only = true;
-        else if (v == "--riekf-legacy") {
+        else if (v == "--set") {
+            if (!next_is_value())
+                throw std::invalid_argument("--set needs KEY=VALUE[,KEY=VALUE...]");
+            for (const auto& kv : split_commas(argv[++i])) {
+                const auto eq = kv.find('=');
+                branes::sdk::FrontendParams fe;
+                VioConfig cfg;
+                if (eq == std::string::npos)
+                    throw std::invalid_argument("--set: '" + kv + "' is not KEY=VALUE");
+                const double val = std::stod(kv.substr(eq + 1));
+                CalibrationError ce;
+                if (!apply_override(fe, cfg, kv.substr(0, eq), val) && !apply_override(ce, kv.substr(0, eq), val))
+                    throw std::invalid_argument("--set: unknown key '" + kv.substr(0, eq) + "'");
+                a.overrides.emplace_back(kv.substr(0, eq), val);
+            }
+        } else if (v == "--riekf-legacy") {
             if (!next_is_value())
                 throw std::invalid_argument("--riekf-legacy needs a list of gate, init, zupt");
             std::stringstream list(argv[++i]);
@@ -989,8 +1103,19 @@ bool run_euroc(const Args& args,
         return false;
 
     const auto cam0 = euroc_cam0();
+    const CalibrationError calib_error = calibration_error_of(args.overrides);
+    for (auto& image : images)
+        image.t_s += 1e-3 * calib_error.td_ms;
     typename Backend::CameraCalibration cal;
-    cal.intrinsics = cam0.intrinsics;
+    const auto& k = cam0.intrinsics;
+    cal.intrinsics = branes::math::cameras::PinholeRadtanCamera<T>(k.fx() * calib_error.focal_scale,
+                                                                   k.fy() * calib_error.focal_scale,
+                                                                   k.cx(),
+                                                                   k.cy(),
+                                                                   k.radtan().k1,
+                                                                   k.radtan().k2,
+                                                                   k.radtan().p1,
+                                                                   k.radtan().p2);
     cal.extrinsics.R_imu_cam = cam0.R_imu_cam;
     cal.extrinsics.p_imu_cam = cam0.p_imu_cam;
 
@@ -1001,7 +1126,8 @@ bool run_euroc(const Args& args,
 
     std::optional<branes::tools::IdealTracks<T>> ideal;
     if (args.ideal_tracks)
-        ideal.emplace(gt, cam0.intrinsics, branes::math::lie::SE3<T>(cam0.R_imu_cam, cam0.p_imu_cam), args.ideal);
+        ideal.emplace(
+            gt, cam0.intrinsics, branes::math::lie::SE3<T>(cam0.R_imu_cam, cam0.p_imu_cam), ideal_options(args, cfg));
     std::size_t ideal_obs = 0;
     branes::tools::PoseConsistency<T> consistency(gt);
     TiltLog tilt(args);
@@ -1125,7 +1251,8 @@ bool run_euroc_invariant(const Args& args, const VioConfig& cfg, RunResult& out,
     // takes, handed to the adapter in pixels in place of the KLT front end.
     std::optional<branes::tools::IdealTracks<T>> ideal;
     if (args.ideal_tracks)
-        ideal.emplace(gt, cam0.intrinsics, branes::math::lie::SE3<T>(cam0.R_imu_cam, cam0.p_imu_cam), args.ideal);
+        ideal.emplace(
+            gt, cam0.intrinsics, branes::math::lie::SE3<T>(cam0.R_imu_cam, cam0.p_imu_cam), ideal_options(args, cfg));
     std::size_t ideal_obs = 0;
     branes::tools::PoseConsistency<T> consistency(gt);
     TiltLog tilt(args);
@@ -1268,7 +1395,7 @@ int main(int argc, char** argv) {
                "  --prefer-dynamic           EuRoC: initialize by dynamic VI alignment only (no static init);\n"
                "                             with --capture-stages S1_initialization, captures every attempt\n"
                "  --gate-alpha A             MSCKF: reject a track above the chi-square(dof) quantile at\n"
-               "                             significance A (default 0.05)\n"
+               "                             significance A (default 0.01)\n"
                "  --accel-bias-prior-sigma S S1: the seed's accelerometer-bias prior sigma, m/s^2 (default\n"
                "                             0.2); 0 restores the isotropic prior before #609\n"
                "  --gate-per-dof             MSCKF: gate at 5 per dof instead (the gate before #481)\n"
@@ -1280,15 +1407,22 @@ int main(int argc, char** argv) {
                "                             synthesized from ground truth (#602)\n"
                "  --track-sigma PX           ideal tracks: Gaussian pixel noise per axis (default 1)\n"
                "  --camera-sigma-px PX       the filter's visual measurement sigma, cam0 pixels\n"
-               "                             (default 0.01 normalized, ~4.6 px)\n"
+               "                             (default 0.00218 normalized, 1 px)\n"
                "  --track-seed N             ideal tracks: landmark and noise seed (default 1)\n"
                "  --imu real|gt              EuRoC with --tracks gt: the real IMU (default), or one synthesized\n"
                "                             from a spline through the ground truth with the filter's noise\n"
                "                             densities; that spline is then the truth (writes truth.tum), and\n"
-               "                             the track noise is drawn in normalized coordinates (#613)\n"
+               "                             the track noise is what the filter's R says: pixel noise, or\n"
+               "                             isotropic in undistorted coordinates with distort_r=0 (#613)\n"
                "  --track-depth MIN,MAX      ideal tracks: landmark depth range, m (default 2,8)\n"
                "  --detect-trackable-only    EuRoC front end: skip FAST corners in the KLT border band\n"
                "                             (#474; off by default)\n"
+               "  --set K=V[,K=V...]         EuRoC: override a parameter by name: levels, window_half, fast,\n"
+               "                             features, min_dist, fb, ransac, clip, eq, clones, fej, slam, distort_r, "
+               "zupt,\n"
+               "                             after, min_parallax, calibrate,\n"
+               "                             calib_rot_deg, calib_trans_mm, q_scale,\n"
+               "                             td_ms, focal_scale (EuRoC, MSCKF: calibration errors put in)\n"
                "  --observability-ledger     MSCKF: attribute the spurious yaw / global-position information\n"
                "                             to the stage that introduced it (#480); with --out, also\n"
                "                             writes observability_ledger.csv\n";

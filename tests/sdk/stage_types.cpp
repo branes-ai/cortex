@@ -223,6 +223,14 @@ bool psd_to(const ms::DynMat<S>& P, double eps) {
     return ms::is_positive_semidefinite(P, static_cast<S>(16.0 * eps * scale));
 }
 
+// How far rounding may carry a position, in ulps at the scene's 1 m unit. It was
+// 1000 with R at 4.6 px; an R of 1 px makes the filter follow each measurement,
+// and its rounding, about 100 times more closely, and an in-state landmark (S7),
+// placed through R_f^-1, 10 to 30 times more again. Measured with the shipped
+// configuration: float 1.2e-3 m, long double 7.9e-13 m; with R at 4.6 px, 3e-7
+// and 1.3e-15.
+constexpr double kAmplification = 2e4;
+
 struct Run {
     std::vector<std::array<double, 3>> positions;
     std::size_t accepted = 0;
@@ -287,7 +295,7 @@ TEMPLATE_TEST_CASE("stage types: one stage in float, the rest in double",
     // scene's 1 m unit; tests/sdk/vio_estimator.cpp). Measured: update 2.4e-5 m,
     // propagation 9.6e-6, augmentation 2.8e-7, sensor model 9.2e-8,
     // marginalization 1.9e-9, calibration 3.1e-10 (bound 1.2e-4).
-    CHECK(worst <= 1e3 * kEpsF);
+    CHECK(worst <= kAmplification * kEpsF);
 }
 
 TEST_CASE("stage types: every stage in long double, stored in double", "[sdk][msckf][stage_types]") {
@@ -298,7 +306,7 @@ TEST_CASE("stage types: every stage in long double, stored in double", "[sdk][ms
     CHECK(r.accepted == double_run().accepted);
     // Within double's own rounding, amplified by the filter. Measured 1.6e-14 m
     // (bound 2.2e-13).
-    CHECK(worst <= 1e3 * kEpsD);
+    CHECK(worst <= kAmplification * kEpsD);
 }
 
 TEST_CASE("stage types: stored in float, the update in double", "[sdk][msckf][stage_types]") {
@@ -307,7 +315,7 @@ TEST_CASE("stage types: stored in float, the update in double", "[sdk][msckf][st
     INFO("worst |p - p_double| " << worst << " m");
     CHECK(r.psd);
     CHECK(r.accepted > 0);
-    CHECK(worst <= 1e3 * kEpsF);  // measured 9.1e-6 m
+    CHECK(worst <= kAmplification * kEpsF);  // measured 9.1e-6 m
 }
 
 TEMPLATE_TEST_CASE("stage types: the EKF update in its own type",
@@ -319,8 +327,8 @@ TEMPLATE_TEST_CASE("stage types: the EKF update in its own type",
     INFO("worst |p - p_double| " << worst << " m");
     CHECK(r.psd);
     CHECK(r.accepted > 0);
-    CHECK(worst > 0.0);           // the split stage ran in float
-    CHECK(worst <= 1e3 * kEpsF);  // no worse than the whole update in float
+    CHECK(worst > 0.0);                      // the split stage ran in float
+    CHECK(worst <= kAmplification * kEpsF);  // no worse than the whole update in float
 }
 
 namespace {

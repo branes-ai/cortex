@@ -76,7 +76,7 @@ struct FullCovariance {
     /// Linear covariance map P ← G P Gᵀ (G is d'×d). Clone augmentation
     /// uses G = [I; J]; any structural reshuffle is the same operation.
     void transform(const DynMat<T>& G) {
-        DynMat<T> Pn = mul(mul(G, P), transpose(G));
+        DynMat<T> Pn = congruence(G, P);
         symmetrize(Pn);
         P = std::move(Pn);
     }
@@ -93,7 +93,7 @@ struct FullCovariance {
 
     /// Predict P ← F P Fᵀ + Q with Q a diagonal injection.
     void predict(const DynMat<T>& F, std::span<const NoiseTerm<T>> q) {
-        DynMat<T> Pn = mul(mul(F, P), transpose(F));
+        DynMat<T> Pn = congruence(F, P);
         for (const auto& [i, var] : q)
             Pn(i, i) += var;
         symmetrize(Pn);
@@ -104,7 +104,7 @@ struct FullCovariance {
     /// noise that is correlated across error states (the right-invariant IMU
     /// noise reaches velocity and position through lever arms).
     void predict_factor(const DynMat<T>& F, const DynMat<T>& L) {
-        DynMat<T> Pn = mul(mul(F, P), transpose(F));
+        DynMat<T> Pn = congruence(F, P);
         const DynMat<T> Q = mul(L, transpose(L));
         for (std::size_t i = 0; i < Pn.rows; ++i)
             for (std::size_t j = 0; j < Pn.cols; ++j)
@@ -119,9 +119,8 @@ struct FullCovariance {
     [[nodiscard]] std::vector<T> update(const DynMat<T>& H, std::span<const T> r, std::span<const T> R_diag) {
         const std::size_t d = P.rows;
         const std::size_t k = H.rows;
-        const DynMat<T> Ht = transpose(H);
-        const DynMat<T> PHt = mul(P, Ht);  // d×k
-        DynMat<T> S = mul(H, PHt);         // k×k
+        const DynMat<T> PHt = transpose(mul(H, P));  // d×k; P is symmetric and H mostly zero
+        DynMat<T> S = mul(H, PHt);                   // k×k
         for (std::size_t i = 0; i < k; ++i)
             S(i, i) += R_diag[i];
 
@@ -133,18 +132,18 @@ struct FullCovariance {
             for (std::size_t j = 0; j < k; ++j)
                 dx[i] += K(i, j) * r[j];
 
-        // Joseph form: P = (I−KH) P (I−KH)ᵀ + K diag(R) Kᵀ.
-        const DynMat<T> KH = mul(K, H);  // d×d
-        DynMat<T> ImKH = DynMat<T>::identity(d);
-        for (std::size_t i = 0; i < d; ++i)
-            for (std::size_t j = 0; j < d; ++j)
-                ImKH(i, j) -= KH(i, j);
-        DynMat<T> P1 = mul(mul(ImKH, P), transpose(ImKH));
-        DynMat<T> KR = K;  // K with columns scaled by R_diag
+        // Joseph form, P⁺ = (I−KH) P (I−KH)ᵀ + K diag(R) Kᵀ, through the k-column
+        // factors: M = P − K (H P), then P⁺ = M + (K diag(R) − M Hᵀ) Kᵀ. The same
+        // expression without the two d×d×d products, which at k ≪ d (one track
+        // against a state that holds landmarks) are nearly all of the cost.
+        DynMat<T> M = mul(K, transpose(PHt));
+        for (std::size_t i = 0; i < M.d.size(); ++i)
+            M.d[i] = P.d[i] - M.d[i];
+        DynMat<T> W = transpose(mul(H, transpose(M)));  // M Hᵀ, d×k
         for (std::size_t i = 0; i < d; ++i)
             for (std::size_t j = 0; j < k; ++j)
-                KR(i, j) *= R_diag[j];
-        DynMat<T> Pn = add(P1, mul(KR, Kt));
+                W(i, j) = K(i, j) * R_diag[j] - W(i, j);
+        DynMat<T> Pn = add(M, mul(W, Kt));
         symmetrize(Pn);
         P = std::move(Pn);
         return dx;
@@ -155,8 +154,7 @@ struct FullCovariance {
     /// definite.
     [[nodiscard]] bool mahalanobis(const DynMat<T>& H, std::span<const T> r, T r2, T& gamma) const {
         const std::size_t k = H.rows;
-        const DynMat<T> Ht = transpose(H);
-        const DynMat<T> PHt = mul(P, Ht);
+        const DynMat<T> PHt = transpose(mul(H, P));
         DynMat<T> S = mul(H, PHt);
         for (std::size_t i = 0; i < k; ++i)
             S(i, i) += r2;
@@ -171,6 +169,13 @@ struct FullCovariance {
         for (std::size_t i = 0; i < k; ++i)
             gamma += r[i] * Sinv_r(i, 0);
         return true;
+    }
+
+    /// A P Aᵀ as (A·(A P)ᵀ)ᵀ, so both products have the sparse operand (F and G
+    /// mostly are) on the left, where `mul` skips its zeros. Each entry
+    /// sums the same terms in the same order as (A P)·Aᵀ.
+    [[nodiscard]] static DynMat<T> congruence(const DynMat<T>& A, const DynMat<T>& P) {
+        return transpose(mul(A, transpose(mul(A, P))));
     }
 
     /// Dense covariance (already dense here).

@@ -24,6 +24,7 @@
 #ifndef BRANES_SDK_MSCKF_CAMERA_UPDATER_HPP
 #define BRANES_SDK_MSCKF_CAMERA_UPDATER_HPP
 
+#include <branes/math/cameras/detail.hpp>
 #include <branes/math/stats.hpp>
 #include <branes/sdk/features/msckf_nullspace.hpp>
 #include <branes/sdk/msckf/state_helper.hpp>
@@ -97,6 +98,25 @@ enum class GateRule {
     per_dof,
 };
 
+/// A camera's pixel noise carried to normalized image coordinates. The noise is
+/// isotropic in pixels; undoing the lens distortion stretches it, by up to 1.9x
+/// in σ near the edge of EuRoC's barrel-distorted cam0. W = ∂(pixel)/∂(x/z, y/z)
+/// ÷ fx at the observed point undoes that: W·(residual) has the isotropic σ
+/// `normalized_sigma` (= σ_px / fx) again, so one R fits every row.
+template <math::Scalar T>
+struct PixelNoise {
+    math::cameras::detail::RadTan<T> distortion{};
+    T aspect{1};  ///< fy / fx
+
+    /// W at the normalized point `xy`, row-major 2×2.
+    [[nodiscard]] math::cameras::Mat22<T> whitener(const math::lie::detail::Vec<T, 2>& xy) const {
+        auto w = distortion.jacobian({xy[0], xy[1]});
+        w[2] *= aspect;
+        w[3] *= aspect;
+        return w;
+    }
+};
+
 template <math::Scalar T>
 struct CameraUpdaterOptions {
     T normalized_sigma = T{1} / T{100};  ///< measurement σ in normalized image coords
@@ -112,9 +132,7 @@ struct CameraUpdaterOptions {
     std::size_t max_triangulation_iters = 5;  ///< Gauss-Newton refinement steps
     /// S5 parallax gate: reject a triangulation whose maximum inter-view parallax
     /// angle is below this (degenerate depth — see eval/triangulation_probe.hpp).
-    /// **Default 0 (disabled)**: enabling it (e.g. ~1–5°) trades feature coverage
-    /// for depth quality and must be validated end-to-end (it regresses the
-    /// synthetic ATE while it may improve EuRoC NEES) before being turned on.
+    /// Default 0 (off), on purpose: see VioConfig::min_parallax_deg.
     T min_parallax_deg = T{0};
     /// S10 calibration-uncertainty term (radians). The filter otherwise treats
     /// the camera↔IMU calibration (extrinsics `T_CI`, time offset, intrinsics) as
@@ -132,6 +150,9 @@ struct CameraUpdaterOptions {
     /// motion-dependent time-offset pieces are deferred — they are per-feature and
     /// would break the isotropy this relies on.
     T calib_rot_sigma = T{0};
+    /// Per camera (indexed by camera id): the lens the pixel noise went through.
+    /// A camera without an entry has isotropic noise in normalized coordinates.
+    std::vector<PixelNoise<T>> pixel_noise{};
 };
 
 /// S6a output: one feature track's stacked measurement system — the feature
@@ -257,12 +278,14 @@ public:
 
         for (std::size_t i = 0; i < m; ++i) {
             Jacobians J;
-            if (!project(s, obs[i], p_f, J))
+            if (!project(s, obs[i], p_f, J) || !linearize_at_first(s, obs[i], p_f, J))
                 return false;  // feature behind a camera ⇒ drop the track
+            Vec2 res{{obs[i].xy[0] - J.h[0], obs[i].xy[1] - J.h[1]}};
+            whiten(obs[i], J, res);
             const std::size_t row = 2 * i;
             const std::size_t off = s.clone_offset(obs[i].clone_index);
             for (std::size_t a = 0; a < 2; ++a) {
-                r[row + a] = obs[i].xy[a] - J.h[a];
+                r[row + a] = res[a];
                 for (std::size_t b = 0; b < 3; ++b) {
                     Hf[(row + a) * 3 + b] = J.Hf(a, b);
                     Hx[(row + a) * n + off + b] = J.Htheta(a, b);   // δθ block
@@ -285,6 +308,28 @@ public:
             }
         }
         return true;
+    }
+
+    /// Scale one observation's residual and Jacobian rows so that its noise is
+    /// isotropic with σ `normalized_sigma` (`PixelNoise`). `J.h` stays in
+    /// normalized coordinates. A no-op for a camera without a noise model.
+    template <class Jac>
+    void whiten(const CameraObservation<T>& o, Jac& J, Vec2& res) const {
+        if (o.camera_index >= opts_.pixel_noise.size())
+            return;
+        const auto w = opts_.pixel_noise[o.camera_index].whitener(o.xy);
+        const auto rows = [&w](auto& m) {
+            for (std::size_t b = 0; b < 3; ++b) {
+                const T x = m(0, b), y = m(1, b);
+                m(0, b) = w[0] * x + w[1] * y;
+                m(1, b) = w[2] * x + w[3] * y;
+            }
+        };
+        rows(J.Hf);
+        rows(J.Htheta);
+        rows(J.Hext_theta);
+        rows(J.Hext_p);
+        res = Vec2{{w[0] * res[0] + w[1] * res[1], w[2] * res[0] + w[3] * res[1]}};
     }
 
     /// S6b: marginalize the feature by left-null-space projection. The
@@ -398,24 +443,42 @@ private:
         return cameras_[cam];
     }
 
-    // Camera-frame point of `p_f` for observation `o`. `y` is the feature
-    // in the clone's IMU frame (needed for the orientation Jacobian).
     template <class Cov>
-    bool to_camera(const State<T, Cov>& s, const CameraObservation<T>& o, const Vec3& p_f, Vec3& p_c, Vec3& y) const {
+    bool project(const State<T, Cov>& s, const CameraObservation<T>& o, const Vec3& p_f, Jacobians& J) const {
         const auto& cl = s.clones[o.clone_index];
-        const Extrinsics ex = extrinsic_of(s, o.camera_index);
-        const Mat3 Rit = cl.R.inverse().matrix();
-        const Mat3 Rct = ex.R_imu_cam.inverse().matrix();
-        y = Rit * (p_f - cl.p);          // feature in IMU frame
-        p_c = Rct * (y - ex.p_imu_cam);  // feature in camera frame
-        return p_c[2] > T{0};            // must be in front of the camera
+        return project_from(s, o.camera_index, cl.R, cl.p, p_f, J);
+    }
+
+    // With FEJ, replace the Jacobians in `J` (not h) by those at the clone's
+    // first estimate and the feature position `p_lin`; a no-op otherwise.
+    template <class Cov>
+    bool
+    linearize_at_first(const State<T, Cov>& s, const CameraObservation<T>& o, const Vec3& p_lin, Jacobians& J) const {
+        const auto& cl = s.clones[o.clone_index];
+        if (!cl.has_first)
+            return true;
+        Jacobians F;
+        if (!project_from(s, o.camera_index, cl.R_first, cl.p_first, p_lin, F))
+            return false;
+        F.h = J.h;
+        J = F;
+        return true;
     }
 
     template <class Cov>
-    bool project(const State<T, Cov>& s, const CameraObservation<T>& o, const Vec3& p_f, Jacobians& J) const {
-        Vec3 p_c, y;
-        if (!to_camera(s, o, p_f, p_c, y))
-            return false;
+    bool project_from(const State<T, Cov>& s,
+                      std::size_t cam,
+                      const SO3& R_wi,
+                      const Vec3& p_wi,
+                      const Vec3& p_f,
+                      Jacobians& J) const {
+        const Extrinsics ex = extrinsic_of(s, cam);
+        const Mat3 Rit = R_wi.inverse().matrix();
+        const Mat3 Rct = ex.R_imu_cam.inverse().matrix();
+        const Vec3 y = Rit * (p_f - p_wi);          // feature in the IMU frame (for the orientation Jacobian)
+        const Vec3 p_c = Rct * (y - ex.p_imu_cam);  // feature in the camera frame
+        if (!(p_c[2] > T{0}))
+            return false;  // must be in front of the camera
         const T z = p_c[2];
         const T inv = T{1} / z;
         J.h = Vec2{{p_c[0] * inv, p_c[1] * inv}};
@@ -427,10 +490,6 @@ private:
         dh(1, 1) = inv;
         dh(1, 2) = -p_c[1] * inv * inv;
 
-        const auto& cl = s.clones[o.clone_index];
-        const Extrinsics ex = extrinsic_of(s, o.camera_index);
-        const Mat3 Rct = ex.R_imu_cam.inverse().matrix();
-        const Mat3 Rit = cl.R.inverse().matrix();
         const Mat3 M = Rct * Rit;  // ∂p_c/∂p_f
         // ∂p_c/∂δθ = R_camᵀ · [y]×  (right perturbation R ← R·Exp(δθ)).
         const Mat3 dpc_dtheta = Rct * math::lie::detail::hat(y);
@@ -469,6 +528,23 @@ public:
         Jacobians J;
         ObsJacobians out;
         out.valid = project(s, o, p_f, J);
+        out.h = J.h;
+        out.Hf = J.Hf;
+        out.Htheta = J.Htheta;
+        out.Hext_theta = J.Hext_theta;
+        out.Hext_p = J.Hext_p;
+        return out;
+    }
+
+    /// The Jacobians the update uses for an in-state landmark: h(p) at the
+    /// current mean, and its derivatives at the first estimates (`p_lin` and the
+    /// clone's) when the clone carries one.
+    template <class Cov>
+    ObsJacobians
+    landmark_jacobians(const State<T, Cov>& s, const CameraObservation<T>& o, const Vec3& p, const Vec3& p_lin) const {
+        Jacobians J;
+        ObsJacobians out;
+        out.valid = project(s, o, p, J) && linearize_at_first(s, o, p_lin, J);
         out.h = J.h;
         out.Hf = J.Hf;
         out.Htheta = J.Htheta;
@@ -541,7 +617,8 @@ public:
                 Jacobians J;
                 if (!project(s, o, p_f, J))
                     return false;
-                const Vec2 res{{o.xy[0] - J.h[0], o.xy[1] - J.h[1]}};
+                Vec2 res{{o.xy[0] - J.h[0], o.xy[1] - J.h[1]}};
+                whiten(o, J, res);
                 // Normal equations on Hf (2×3): H += HfᵀHf, g += Hfᵀ res.
                 for (std::size_t a = 0; a < 3; ++a) {
                     for (std::size_t bb = 0; bb < 3; ++bb)
@@ -581,7 +658,6 @@ public:
         return true;
     }
 
-private:
     // Max inter-view parallax angle over the unit bearings, in degrees, vs the
     // gate threshold. < 2 views → no parallax. The widest pair of rays sets it.
     static bool has_sufficient_parallax(const std::vector<Vec3>& d, T min_deg) {
@@ -599,6 +675,7 @@ private:
         return max_angle_deg >= min_deg;
     }
 
+private:
     std::vector<Extrinsics> cameras_;
     Options opts_;
 };

@@ -51,6 +51,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <span>
 #include <vector>
@@ -135,8 +136,12 @@ struct CalibRun {
 };
 
 template <math::Scalar T>
-[[nodiscard]] CalibRun<T>
-run_with_calib(const SyntheticData<T>& w, const SO3<T>& R_ic, const Vec3<T>& p_ic, T cam_noise_norm) {
+[[nodiscard]] CalibRun<T> run_with_calib(const SyntheticData<T>& w,
+                                         const SO3<T>& R_ic,
+                                         const Vec3<T>& p_ic,
+                                         T cam_noise_norm,
+                                         VioConfig cfg = {},
+                                         double coast_s = std::numeric_limits<double>::infinity()) {
     using Backend = branes::sdk::MsckfBackend<T>;
     using Cal = typename Backend::CameraCalibration;
     using msckf::DynMat;
@@ -145,7 +150,6 @@ run_with_calib(const SyntheticData<T>& w, const SO3<T>& R_ic, const Vec3<T>& p_i
     cal.extrinsics.R_imu_cam = R_ic;
     cal.extrinsics.p_imu_cam = p_ic;
     Backend backend(std::vector<Cal>{cal});
-    VioConfig cfg;
     cfg.camera_noise_normalized = static_cast<double>(cam_noise_norm);
     backend.initialize(cfg);
 
@@ -173,6 +177,11 @@ run_with_calib(const SyntheticData<T>& w, const SO3<T>& R_ic, const Vec3<T>& p_i
     };
     constexpr std::size_t kAll[6] = {0, 1, 2, 3, 4, 5}, kRp[2] = {0, 1}, kYaw[1] = {2}, kP[3] = {3, 4, 5};
     std::size_t imu_idx = 0;
+    // The world has no images while it is at rest; start the IMU `coast_s` before
+    // the first one.
+    if (!w.frames.empty())
+        while (imu_idx < w.imu.size() && w.imu[imu_idx].timestamp_s < w.frames.front().t - coast_s)
+            ++imu_idx;
     for (std::size_t fi = 0; fi < w.frames.size(); ++fi) {
         const double t = w.frames[fi].t;
         for (; imu_idx < w.imu.size() && w.imu[imu_idx].timestamp_s <= t; ++imu_idx)
@@ -291,12 +300,27 @@ template <math::Scalar T>
 /// Deterministic in `seed`. `imu_noise` / `camera_noise` switch a source off
 /// for the split runs; every sample is still drawn, so the source left on sees
 /// the same noise as in the full run.
+///
+/// `coast_s` is how long the filter runs on the IMU alone before the first
+/// image. The world renders none during its 1.5 s warm-up, and over all of it
+/// the unknown accelerometer bias grows the velocity σ to 0.78 m/s and the tilt
+/// σ to 0.13 rad (the state itself stays within 5 mm/s). The first updates then
+/// move the state by tenths of a radian, first-estimates Jacobians stay behind
+/// at the old point, and the filter diverges on some seeds. A camera that
+/// streams from the start holds the state at rest (S8), so 0.4 s, just enough
+/// for the static seed, is the default; pass ∞ for the long coast.
+///
+/// `cfg.camera_noise_normalized` is not used: the filter is told the true pixel
+/// σ times `r_sigma_scale` (≠ 1 measures what a wrong R costs).
 template <math::Scalar T>
 [[nodiscard]] calib_detail::CalibRun<T> matched_noise_control(std::uint32_t seed,
                                                               T pixel_sigma = T{1},
                                                               T onset_s = SyntheticConfig<T>{}.onset_s,
                                                               bool imu_noise = true,
-                                                              bool camera_noise = true) {
+                                                              bool camera_noise = true,
+                                                              const VioConfig& cfg = {},
+                                                              double coast_s = 0.4,
+                                                              T r_sigma_scale = T{1}) {
     using std::cos;
     using std::log;
     using std::sin;
@@ -339,7 +363,8 @@ template <math::Scalar T>
                 o.v += pixel_sigma * b;
             }
         }
-    return calib_detail::run_with_calib(w, w.R_imu_cam, w.p_imu_cam, pixel_sigma / w.camera.fx());
+    return calib_detail::run_with_calib(
+        w, w.R_imu_cam, w.p_imu_cam, r_sigma_scale * pixel_sigma / w.camera.fx(), cfg, coast_s);
 }
 
 }  // namespace branes::sdk::eval

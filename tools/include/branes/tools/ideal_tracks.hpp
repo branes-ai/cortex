@@ -51,7 +51,7 @@ struct IdealTrackOptions {
     /// (the filter's own pixel-to-normalized conversion), then project through
     /// the lens: the noise the filter is told is then exactly the noise it
     /// gets. Off (the default), the noise is N(0, σ²) in distorted pixels, which
-    /// undistortion stretches by up to ~1.35× near EuRoC cam0's edges (#613).
+    /// undistortion stretches by up to 1.9× (radially) near EuRoC cam0's edges.
     bool noise_normalized = false;
     std::size_t target_features = 150;   ///< spawn while fewer are visible (S4's default)
     double min_feature_distance = 15.0;  ///< px between a new landmark and the visible ones (S4's default)

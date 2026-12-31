@@ -936,7 +936,9 @@ inline const CFilterLoopBench::Tape& CFilterLoopBench::synthetic_tape(std::uint6
     cal.extrinsics.R_imu_cam = w.R_imu_cam;
     cal.extrinsics.p_imu_cam = w.p_imu_cam;
     Backend be(std::vector<Backend::CameraCalibration>{cal});
-    be.initialize(sdk::VioConfig{});
+    sdk::VioConfig cfg;
+    cfg.max_slam_landmarks = 0;  // S7 has no stage tap
+    be.initialize(cfg);
     LoopTape<double> tape(first, last);
     be.set_stage_tap(&tape);
     std::size_t k = 0;

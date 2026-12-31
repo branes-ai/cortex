@@ -130,6 +130,11 @@ public:
 
     // ── VioEstimator<T, Backend> contract ────────────────────────────────────
 
+    /// Camera 0's model, for the front end's epipolar check.
+    [[nodiscard]] const Camera& camera_model(std::size_t) const {
+        return cam_;
+    }
+
     void initialize(const sdk::VioConfig& cfg) {
         if (cfg.estimate_extrinsics)
             throw std::invalid_argument("InvariantBackendAdapter: online extrinsic calibration is not wired");
@@ -153,6 +158,9 @@ public:
             icfg.backend.gate_alpha = cfg.gate_alpha;
             icfg.backend.chi2_per_dof = T{5};  // the MSCKF's per-dof line (CameraUpdater)
         }
+        icfg.backend.min_parallax_deg = static_cast<T>(cfg.min_parallax_deg);
+        if (cfg.noise_through_distortion)
+            icfg.backend.pixel_noise.push_back({cam_.radtan(), cam_.fy() / cam_.fx()});
         icfg.backend.R_imu_cam = R_imu_cam_;
         icfg.backend.p_imu_cam = p_imu_cam_;
         impl_ = Impl(icfg);

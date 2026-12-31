@@ -203,16 +203,37 @@ public:
     [[nodiscard]] Transition transition(const State<T, Cov>& s, const ImuInterval<T>& in) const {
         using math::lie::detail::hat;
         const ImuIncrement<T> inc = rk4_increment(s.bg, s.ba, in);
-        const Mat3 R = s.R.matrix();
         const std::size_t d = s.dim();
         Transition tr{DynMat<T>::identity(d), {}};
         DynMat<T>& F = tr.F;
-        set3(F, State<T>::kTheta, State<T>::kTheta, math::lie::detail::transpose(inc.dR.matrix()));
+        // The attitude blocks. At the current mean they are the exact Jacobian
+        // of the mean's step. With FEJ they join the first estimate at the start
+        // of the interval to the propagated value at its end, which is the first
+        // estimate there (Li & Mourikis 2013):
+        //   Φ_θθ = R′ᵀ·R₁,  Φ_vθ = −[v′ − v₁ − gΔt]×·R₁,
+        //   Φ_pθ = −[p′ − p₁ − v₁Δt − ½gΔt²]×·R₁,
+        // so Φ carries the unobservable directions at one first estimate onto
+        // those at the next, whatever the updates between did to the mean.
+        // Without an update in between the two forms are equal.
+        const bool first = s.fej && s.has_nav_first;
+        const Mat3 R = s.lin_R().matrix();
+        Mat3 F_tt = math::lie::detail::transpose(inc.dR.matrix());
+        Mat3 F_vt = (R * hat(inc.dv)) * T{-1};
+        Mat3 F_pt = (R * hat(inc.dp)) * T{-1};
+        if (first) {
+            const StrapdownMean<T> m = rk4_strapdown(s.R, s.v, s.p, s.bg, s.ba, in, gravity_);
+            const Vec3 dv = m.v - s.nav_first.v - gravity_ * in.dt;
+            const Vec3 dp = m.p - s.nav_first.p - s.nav_first.v * in.dt - gravity_ * (in.dt * in.dt / T{2});
+            F_tt = math::lie::detail::transpose(m.R.matrix()) * R;
+            F_vt = (hat(dv) * R) * T{-1};
+            F_pt = (hat(dp) * R) * T{-1};
+        }
+        set3(F, State<T>::kTheta, State<T>::kTheta, F_tt);
         set3(F, State<T>::kTheta, State<T>::kBg, inc.dR_dbg);
-        set3(F, State<T>::kVel, State<T>::kTheta, (R * hat(inc.dv)) * T{-1});
+        set3(F, State<T>::kVel, State<T>::kTheta, F_vt);
         set3(F, State<T>::kVel, State<T>::kBg, R * inc.dv_dbg);
         set3(F, State<T>::kVel, State<T>::kBa, R * inc.dv_dba);
-        set3(F, State<T>::kPos, State<T>::kTheta, (R * hat(inc.dp)) * T{-1});
+        set3(F, State<T>::kPos, State<T>::kTheta, F_pt);
         for (std::size_t i = 0; i < 3; ++i)
             F(State<T>::kPos + i, State<T>::kVel + i) = in.dt;
         set3(F, State<T>::kPos, State<T>::kBg, R * inc.dp_dbg);
@@ -282,6 +303,10 @@ public:
         s.R = m.R;
         s.v = m.v;
         s.p = m.p;
+        if (s.fej) {
+            s.nav_first = {s.R, s.p, s.v};
+            s.has_nav_first = true;
+        }
         s.timestamp += static_cast<double>(in.dt);  // timestamps stay double; T may be a posit
     }
 

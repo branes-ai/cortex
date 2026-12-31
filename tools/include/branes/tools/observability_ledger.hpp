@@ -116,13 +116,16 @@ template <class St>
     };
     for (std::size_t i = 0; i < 3; ++i)
         n(St::kPos + i, i) = 1.0;
-    yaw_rows(St::kTheta, St::kPos, s.R, s.p);
-    put(St::kVel, 3, -static_cast<double>(s.v[1]), static_cast<double>(s.v[0]), 0.0);
+    // With FEJ the filter's Jacobians are taken at the first estimates, and so is
+    // the subspace they must annihilate.
+    const auto& v = s.lin_v();
+    yaw_rows(St::kTheta, St::kPos, s.lin_R(), s.lin_p());
+    put(St::kVel, 3, -static_cast<double>(v[1]), static_cast<double>(v[0]), 0.0);
     for (std::size_t c = 0; c < s.clones.size(); ++c) {
         const std::size_t off = s.clone_offset(c);
         for (std::size_t i = 0; i < 3; ++i)
             n(off + 3 + i, i) = 1.0;
-        yaw_rows(off, off + 3, s.clones[c].R, s.clones[c].p);
+        yaw_rows(off, off + 3, s.clones[c].lin_R(), s.clones[c].lin_p());
     }
     return n;
 }

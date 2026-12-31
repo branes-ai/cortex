@@ -8,21 +8,23 @@
 # through the ground truth (vio_pipeline --imu gt). The IMU is synthesized from
 # it at the real IMU timestamps with the filter's own noise densities, the KLT
 # front end is replaced by ideal tracks (#602) seen from it with a known noise
-# S (drawn in normalized coordinates, sigma S / fx, so it is exactly what a
-# matched R says), and each run is scored against it (traj_eval --truth). R and
+# S px (drawn in the image, as the filter's R through the lens distortion says),
+# and each run is scored against it (traj_eval --truth). R and
 # Q are then the true noise. Before #613 the IMU was the real one and the truth
 # the raw ground truth, whose error against the IMU (0.25-0.45 px over 0.25 s in
 # the Vicon rooms) made matched R untrue and let the chi-square gate starve
 # both filters (docs/methodology/specs/euroc-consistency-gate.yaml). Every
 # backend runs with the same, shipped S6d gate. Each (sequence, S, seed) runs
-# twice: with the filter's R matched to S, and with its default R. The verdict
+# twice: with the filter's R matched to S, and with a wide R of 4.6 px, the
+# shipped default until it became 1 px. The MSCKF runs as shipped, landmarks
+# (S7) included, so without the observability ledger, which has no S7. The verdict
 # (bounds in scripts/euroc-consistency.json):
 #
 #   1. no divergence: every matched run's window 4-DoF ATE is under
 #      diverge_ratio x OpenVINS mono's (a run that writes no trajectory counts
 #      as diverged);
-#   2. matched R beats the default R: at each S, the median window ratio of the
-#      matched runs is below the default runs';
+#   2. matched R beats the wide R: at each S, the median window ratio of the
+#      matched runs is below the wide runs';
 #   3. no yaw collapse: nothing observes yaw, so the filter's world-yaw sigma
 #      should not fall below its value at the gauge anchor. The median over the
 #      matched runs of (smallest yaw sigma / yaw sigma at the anchor) must be at
@@ -86,7 +88,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         -h | --help)
-            sed -n '2,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+            sed -n '2,63p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         -*)
@@ -98,7 +100,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 case "$backend" in
-    msckf) BACKEND_ARGS="--observability-ledger" ;;
+    msckf) BACKEND_ARGS="" ;;
     riekf) BACKEND_ARGS="--invariant" ;;
     *)
         echo "euroc-consistency: --backend is msckf or riekf, not $backend" >&2
@@ -142,7 +144,7 @@ done
 OUT="$OUT_ROOT/$backend"
 mkdir -p "$OUT"
 
-# run_one <sequence> <sigma> <seed> <matched|default>
+# run_one <sequence> <sigma> <seed> <matched|wide>
 run_one() {
     local seq="$1" sigma="$2" seed="$3" r="$4"
     local dir="$OUT/$seq/s${sigma}_seed${seed}_$r" mav0 from rarg=""
@@ -153,6 +155,7 @@ run_one() {
         echo "$seq: no mav0 under $DATASET_ROOT" > "$dir/vio_pipeline.log"
         return 0
     fi
+    rarg="--camera-sigma-px 4.6"
     [ "$r" = matched ] && rarg="--camera-sigma-px $sigma"
     # shellcheck disable=SC2086  # the flag strings split into arguments on purpose
     "$BIN/vio_pipeline" --source euroc --dataset "$mav0" --out "$dir" --tracks gt --imu gt --track-sigma "$sigma" \
@@ -167,7 +170,7 @@ export OUT BIN BASELINE DATASET_ROOT BACKEND_ARGS
 for s in "${seqs[@]}"; do
     for sigma in $SIGMAS; do
         for seed in $SEEDS; do
-            for r in matched default; do
+            for r in matched wide; do
                 echo "$s $sigma $seed $r"
             done
         done
@@ -215,7 +218,7 @@ for s in seqs:
     ov = base["sequences"][s]["openvins"]["mono"]["ate_4dof"]
     for sg in sigmas:
         for sd in seeds:
-            for r in ("matched", "default"):
+            for r in ("matched", "wide"):
                 d = f"{out}/{s}/s{sg}_seed{sd}_{r}"
                 sc, cj = load(f"{d}/score_window.json"), load(f"{d}/consistency.json")
                 ate = sc.get("ate_4dof") if sc else None
@@ -264,14 +267,14 @@ def g(x, w=7, p=2):
 
 unavailable = sorted(k for k, v in runs.items() if v["status"] == "eval_failed")
 print(f"\nConsistency gate, backend {backend}: window 4-DoF ATE / OpenVINS mono; ideal tracks of S px,")
-print("R matched to S or the default; median over seeds. Yaw sigma ratio = min / anchor (target 1);")
+print("R matched to S or 4.6 px wide; median over seeds. Yaw sigma ratio = min / anchor (target 1);")
 print("yaw and roll/pitch ANEES and NIS are informational (NIS ~1 when the noise model is true).")
 for sg in sigmas:
     print(f"\n  S = {sg} px")
-    print(f"  {'sequence':17}{'matched':>8}{'default':>8}{'diverged':>9}{'yaw sig ratio':>14}{'yaw NEES':>9}{'rp NEES':>9}{'NIS':>7}")
+    print(f"  {'sequence':17}{'matched':>8}{'wide':>8}{'diverged':>9}{'yaw sig ratio':>14}{'yaw NEES':>9}{'rp NEES':>9}{'NIS':>7}")
     for s in seqs:
         m = [ratio(f"{s}/{sg}/{sd}/matched") for sd in seeds]
-        d = [ratio(f"{s}/{sg}/{sd}/default") for sd in seeds]
+        d = [ratio(f"{s}/{sg}/{sd}/wide") for sd in seeds]
         keys = [f"{s}/{sg}/{sd}/matched" for sd in seeds]
         na = sum(1 for k in keys if k in unavailable)  # unscored: neither diverged nor not
         dv = sum(1 for k in keys if k not in unavailable and ratio(k) >= B["diverge_ratio"])
@@ -290,13 +293,13 @@ verdict["no_divergence"] = not diverged and not matched_unavailable
 beats = {}
 for sg in sigmas:
     m = med([ratio(f"{s}/{sg}/{sd}/matched") for s in seqs for sd in seeds])
-    d = med([ratio(f"{s}/{sg}/{sd}/default") for s in seqs for sd in seeds])
-    beats[sg] = {"matched": round(m, 3) if fin(m) else None, "default": round(d, 3) if fin(d) else None}
-# A median over a missing default-R score would read it as infinity and let
-# matched R "win": every default run must have been scored for the comparison.
-default_missing = sorted(k for k, v in runs.items() if k.endswith("/default") and v["status"] != "scored")
-verdict["matched_beats_default"] = not default_missing and all(
-    v["matched"] is not None and v["default"] is not None and v["matched"] < v["default"] for v in beats.values())
+    d = med([ratio(f"{s}/{sg}/{sd}/wide") for s in seqs for sd in seeds])
+    beats[sg] = {"matched": round(m, 3) if fin(m) else None, "wide": round(d, 3) if fin(d) else None}
+# A median over a missing wide-R score would read it as infinity and let
+# matched R "win": every wide run must have been scored for the comparison.
+wide_missing = sorted(k for k, v in runs.items() if k.endswith("/wide") and v["status"] != "scored")
+verdict["matched_beats_wide"] = not wide_missing and all(
+    v["matched"] is not None and v["wide"] is not None and v["matched"] < v["wide"] for v in beats.values())
 yaw = med([runs[k]["nees_yaw"] for k in runs if k.endswith("/matched")])
 yaw_ratio = statistics.median([runs[k]["yaw_sigma_ratio"] if runs[k]["yaw_sigma_ratio"] is not None else 0.0
                                for k in runs if k.endswith("/matched")])
@@ -308,11 +311,11 @@ print(f"\n  1. no divergence (matched ratio < {B['diverge_ratio']}x): {c1}"
       + (f" — {len(matched_unavailable)} matched run(s) unscored" if matched_unavailable else "")
       + (f" — {len(diverged)} of {sum(1 for k in runs if k.endswith('/matched'))} diverged: "
          + ", ".join(diverged[:8]) + (" ..." if len(diverged) > 8 else "") if diverged else ""))
-print(f"  2. matched R beats the default R (median ratio): {'PASS' if verdict['matched_beats_default'] else 'FAIL'} — "
-      + "; ".join(f"S {k}: {g(v['matched'] or math.inf, 1, 2)} vs {g(v['default'] or math.inf, 1, 2)}" for k, v in beats.items()))
-if default_missing:
-    print(f"     default-R comparison unavailable: {len(default_missing)} default run(s) not scored: "
-          + ", ".join(default_missing[:8]))
+print(f"  2. matched R beats the wide R (median ratio): {'PASS' if verdict['matched_beats_wide'] else 'FAIL'} — "
+      + "; ".join(f"S {k}: {g(v['matched'] or math.inf, 1, 2)} vs {g(v['wide'] or math.inf, 1, 2)}" for k, v in beats.items()))
+if wide_missing:
+    print(f"     wide-R comparison unavailable: {len(wide_missing)} wide run(s) not scored: "
+          + ", ".join(wide_missing[:8]))
 print(f"  3. no yaw collapse (median yaw sigma min/anchor >= {B['yaw_sigma_ratio_min']}): "
       f"{'PASS' if verdict['no_yaw_collapse'] else 'FAIL'} — {g(yaw_ratio, 1, 3)}")
 nis_med = med([runs[k]["nis"] for k in runs if k.endswith("/matched")])

@@ -143,20 +143,27 @@ struct S6aJacobiansBench {
                     h[i] = z[i] - q.r[i];
             return h;
         };
+        // The state the Jacobians are taken at: with FEJ, the clones' first
+        // estimates (the residual stays at the current ones).
+        s6::State<T> lin = in.state;
+        for (auto& c : lin.clones) {
+            c.R = c.lin_R();
+            c.p = c.lin_p();
+            c.has_first = false;
+        }
         const std::vector<T> p0{in.p_f[0], in.p_f[1], in.p_f[2]};
-        r.push_back(inv::check_jacobian_fd<T>(
-            [&](std::span<const T> p) { return h_of(in.state, s6::Vec3<T>{{p[0], p[1], p[2]}}); },
-            std::span<const T>(p0),
-            std::span<const T>(sys.Hf),
-            kInvStage,
-            "jacobian.feature_vs_fd"));
-        const std::vector<T> dx0(sys.cols, T{0});
         r.push_back(
-            inv::check_jacobian_fd<T>([&](std::span<const T> dx) { return h_of(boxplus(in.state, dx), in.p_f); },
-                                      std::span<const T>(dx0),
-                                      std::span<const T>(sys.Hx),
+            inv::check_jacobian_fd<T>([&](std::span<const T> p) { return h_of(lin, s6::Vec3<T>{{p[0], p[1], p[2]}}); },
+                                      std::span<const T>(p0),
+                                      std::span<const T>(sys.Hf),
                                       kInvStage,
-                                      "jacobian.state_vs_fd"));
+                                      "jacobian.feature_vs_fd"));
+        const std::vector<T> dx0(sys.cols, T{0});
+        r.push_back(inv::check_jacobian_fd<T>([&](std::span<const T> dx) { return h_of(boxplus(lin, dx), in.p_f); },
+                                              std::span<const T>(dx0),
+                                              std::span<const T>(sys.Hx),
+                                              kInvStage,
+                                              "jacobian.state_vs_fd"));
 
         double ss = 0.0;
         for (const T& v : sys.r)
