@@ -14,8 +14,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -107,6 +109,48 @@ TEST_CASE("KLT with a clipped window follows a point through the border band", "
             REQUIRE(std::abs((tracked[i].y - pts[i].y) - dy) < 0.3);
         }
     }
+}
+
+TEST_CASE("KLT does not take a change of brightness for motion", "[cv][klt]") {
+    // Nothing moves, or everything by (1.7, -1.1); the second frame is 20%
+    // brighter with an offset of 12, as after a change of exposure.
+    constexpr int W = 240, H = 200;
+    const auto worst = [](double dx, double dy, bool invariant) {
+        const auto a = render(W, H, 0.0, 0.0);
+        auto b = render(W, H, dx, dy);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+                b(y, x) = 1.2f * b(y, x) + 12.0f;
+        const cv::Pyramid<float> pa(a.view(), 3, 2.0);
+        const cv::Pyramid<float> pb(b.view(), 3, 2.0);
+        const std::vector<cv::KeyPoint> pts = {{60, 60, 0}, {100, 80, 0}, {150, 120, 0}, {90, 150, 0}, {180, 90, 0}};
+        cv::KltParams prm{};
+        prm.window_half = 7;
+        prm.brightness_invariant = invariant;
+        double e = 0.0;
+        const auto r = cv::track_klt_pyramidal(pa, pb, pts, prm);
+        for (std::size_t i = 0; i < pts.size(); ++i)
+            e = std::max(e,
+                         r[i].status == cv::TrackStatus::Tracked
+                             ? std::hypot(r[i].x - pts[i].x - dx, r[i].y - pts[i].y - dy)
+                             : 1e3);
+        return e;
+    };
+    for (const auto& [dx, dy] : {std::pair{0.0, 0.0}, std::pair{1.7, -1.1}}) {
+        const double with = worst(dx, dy, true), without = worst(dx, dy, false);
+        INFO("motion " << dx << ", " << dy << ": error " << with << " px, without " << without << " px");
+        CHECK(with < 0.05);
+        CHECK(without > 0.5);
+    }
+}
+
+TEST_CASE("KLT reports Lost on a plain ramp, where motion and brightness look the same", "[cv][klt]") {
+    cv::OwnedImage<float> ramp(120, 120);
+    for (int y = 0; y < 120; ++y)
+        for (int x = 0; x < 120; ++x)
+            ramp(y, x) = static_cast<float>(x + 0.5 * y);
+    const cv::Pyramid<float> p(ramp.view(), 1, 2.0);
+    REQUIRE(cv::track_klt_pyramidal(p, p, {{60, 60, 0}})[0].status == cv::TrackStatus::Lost);
 }
 
 TEST_CASE("KLT with a clipped window reports Lost once the texture has left the image", "[cv][klt]") {

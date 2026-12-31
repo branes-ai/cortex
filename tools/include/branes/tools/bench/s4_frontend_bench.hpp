@@ -115,6 +115,8 @@ struct S4FrontendBench {
             j["params"]["detect_trackable_only"] = true;
         if (p.klt.clip_window)  // likewise
             j["params"]["klt_clip_window"] = true;
+        if (p.klt.brightness_invariant)  // likewise
+            j["params"]["klt_brightness_invariant"] = true;
         return j;
     }
     template <class T>
@@ -135,6 +137,7 @@ struct S4FrontendBench {
         in.params.klt.min_eigenvalue = p.at("klt_min_eigenvalue").get<double>();
         in.params.detect_trackable_only = p.value("detect_trackable_only", false);
         in.params.klt.clip_window = p.value("klt_clip_window", false);  // fixtures from before it existed
+        in.params.klt.brightness_invariant = p.value("klt_brightness_invariant", false);  // likewise
         return in;
     }
     template <class T>

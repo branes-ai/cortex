@@ -47,6 +47,13 @@ struct KltParams {
     /// the window inside, or without texture, is skipped; only the finest level
     /// decides OutOfBounds and Lost.
     bool clip_window = true;
+    /// Let the window's brightness change between the frames, by a gain and an
+    /// offset of its own (Jin, Favaro & Soatto, ICCV 2001; Baker, Gross &
+    /// Matthews, "Lucas-Kanade 20 Years On: Part 3", 2003). Without it a change
+    /// of exposure or shading reads as motion: the solve moves the window along
+    /// the gradient until the intensities match, and the error adds up along the
+    /// track.
+    bool brightness_invariant = true;
 };
 
 namespace detail {
@@ -226,6 +233,7 @@ template <PixelType T>
             detail::sample_patch(tmpl, cx, cy, hw + 1, patch);  // one ring wider, for the gradients
             const std::size_t pw = static_cast<std::size_t>(2 * hw + 3);
             double hxx = 0, hxy = 0, hyy = 0;
+            double sgx = 0, sgy = 0;  // the gradient's sums
             int idx = 0;
             for (int dy = -hw; dy <= hw; ++dy) {
                 for (int dx = -hw; dx <= hw; ++dx, ++idx) {
@@ -242,13 +250,20 @@ template <PixelType T>
                     const double iy = 0.5 * (patch[c + pw] - patch[c - pw]);
                     tgx[idx] = ix;
                     tgy[idx] = iy;
+                    sgx += ix;
+                    sgy += iy;
                     hxx += ix * ix;
                     hxy += ix * iy;
                     hyy += iy * iy;
                 }
             }
-            const double det = hxx * hyy - hxy * hxy;
-            const double min_eig = detail::min_eigenvalue(hxx, hxy, hyy);
+            // With a free offset only the gradient's variation about its mean
+            // holds the position: along a plain ramp, moving and brightening look
+            // the same. So the texture test is on the centred Hessian.
+            const double center = params.brightness_invariant && used > 0 ? 1.0 / used : 0.0;
+            const double cxx = hxx - center * sgx * sgx, cxy = hxy - center * sgx * sgy, cyy = hyy - center * sgy * sgy;
+            const double det = cxx * cyy - cxy * cxy;
+            const double min_eig = detail::min_eigenvalue(cxx, cxy, cyy);
             if (min_eig / used < params.min_eigenvalue || det <= 0.0) {
                 if (params.clip_window && l > 0)
                     continue;
@@ -265,6 +280,9 @@ template <PixelType T>
                 detail::sample_patch(img, cx + gx, cy + gy, hw, patch);
                 double kxx = hxx, kxy = hxy, kyy = hyy;
                 int visible = used;
+                // Sums over the pixels in use: gradient, template T and image I.
+                double n = 0, gsx = 0, gsy = 0, st = 0, stt = 0, si = 0, sii = 0, sit_x = 0, sit_y = 0, stg_x = 0,
+                       stg_y = 0;
                 idx = 0;
                 for (int dy = -hw; dy <= hw; ++dy) {
                     for (int dx = -hw; dx <= hw; ++dx, ++idx) {
@@ -278,10 +296,35 @@ template <PixelType T>
                             --visible;
                             continue;
                         }
-                        const double e = patch[idx] - tval[idx];
-                        bx += tgx[idx] * e;
-                        by += tgy[idx] * e;
+                        const double iv = patch[idx], tv = tval[idx];
+                        if (params.brightness_invariant) {
+                            n += 1.0;
+                            gsx += tgx[idx];
+                            gsy += tgy[idx];
+                            st += tv;
+                            stt += tv * tv;
+                            si += iv;
+                            sii += iv * iv;
+                            sit_x += tgx[idx] * iv;
+                            sit_y += tgy[idx] * iv;
+                            stg_x += tgx[idx] * tv;
+                            stg_y += tgy[idx] * tv;
+                        } else {
+                            bx += tgx[idx] * (iv - tv);
+                            by += tgy[idx] * (iv - tv);
+                        }
                     }
+                }
+                if (n > 0) {
+                    // Offset: least squares with a free constant is the same solve
+                    // on mean-free values. Gain: the ratio of the two spreads.
+                    const double vt = stt - st * st / n, vi = sii - si * si / n;
+                    const double gain = vt > 0.0 && vi > 0.0 ? std::clamp(std::sqrt(vt / vi), 0.5, 2.0) : 1.0;
+                    bx = gain * (sit_x - gsx * si / n) - (stg_x - gsx * st / n);
+                    by = gain * (sit_y - gsy * si / n) - (stg_y - gsy * st / n);
+                    kxx -= gsx * gsx / n;
+                    kxy -= gsx * gsy / n;
+                    kyy -= gsy * gsy / n;
                 }
                 const double kdet = kxx * kyy - kxy * kxy;
                 if (params.clip_window && !detail::window_usable(iw, ih, cx + gx, cy + gy, 0.0, params))

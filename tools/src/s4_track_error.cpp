@@ -66,6 +66,8 @@ int main(int argc, char** argv) {
                         fe.ransac_threshold_px = x;
                     else if (key == "clip")
                         fe.klt.clip_window = x != 0.0;
+                    else if (key == "light")
+                        fe.klt.brightness_invariant = x != 0.0;
                     else
                         throw std::invalid_argument("unknown --set key " + key);
                 }

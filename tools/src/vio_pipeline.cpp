@@ -190,6 +190,8 @@ bool apply_override(branes::sdk::FrontendParams& fe, VioConfig& cfg, const std::
         fe.ransac_threshold_px = v;
     else if (key == "clip")
         fe.klt.clip_window = v != 0.0;
+    else if (key == "light")
+        fe.klt.brightness_invariant = v != 0.0;
     else if (key == "clones")
         cfg.max_clones = branes::tools::to_integer(key, v, 2);
     else if (key == "fej")
@@ -1420,7 +1422,8 @@ int main(int argc, char** argv) {
                "  --detect-trackable-only    EuRoC front end: skip FAST corners in the KLT border band\n"
                "                             (#474; off by default)\n"
                "  --set K=V[,K=V...]         EuRoC: override a parameter by name: levels, window_half, fast,\n"
-               "                             features, min_dist, fb, ransac, clip, eq, clones, fej, slam, distort_r, "
+               "                             features, min_dist, fb, ransac, clip, light, eq, clones, fej, slam, "
+               "distort_r, "
                "zupt,\n"
                "                             after, min_parallax, calibrate,\n"
                "                             calib_rot_deg, calib_trans_mm, q_scale,\n"
