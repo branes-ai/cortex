@@ -170,13 +170,10 @@ camera moves — exactly what the depth-coloured landmark cloud in the
 [3-D viewer](../../vio/scene3d.mdx) shows: near dots sweep faster than far ones. Low
 parallax is when that sweep is small, and depth becomes unobservable.
 
-<Aside type="caution" title="Status — gate implemented, validated, and kept default-off (refuted as the fix)">
-  Beyond the **hard** degeneracy guard (Cholesky breakdown), a **soft parallax
-  gate** (`min_parallax_deg`) is implemented, unit-tested, and now **validated
-  end-to-end on EuRoC V2_03** — where it *regresses* ATE (0.27 → 1.99 m at 5°) and
-  NEES (140 → 322), because aggressive motion needs the very short-baseline features
-  the gate rejects. So it stays **default-off**: the low-parallax admission is a real
-  contract gap but **not** the V2_03 over-confidence driver. The remaining input-side
-  lead is the [S10 unmodeled calibration](s10-online-calibration.mdx).
-  Full decomposition on [Engineering Status](../engineering-status.mdx).
+<Aside type="tip" title="Status — no parallax gate, on purpose">
+  A soft gate (`min_parallax_deg`) exists and is off. It was tried twice. The V2_03
+  experiment above, with the old wide `R`, lost accuracy. With `R` at 1 px a 1° gate
+  looked like the cure for a divergence on MH_03, and was the cause of others: a slow
+  start has no track with 1° of parallax, so the filter ran on the IMU alone until the
+  motion was fast. See [Closing the Gap](../../benchmarks/openvins-parity.mdx#s5-a-parallax-gate-that-made-things-worse).
 </Aside>

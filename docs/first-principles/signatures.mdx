@@ -58,7 +58,8 @@ from its look-alikes; the [storyline](storyline.mdx) has the full account.
    0.0%), and S3 and S9 add none (<Issue id={480} />). Φ must be the Jacobian of the mean it
    propagates: a better truncation of the continuous Φ leaked more against the Euler mean. The cure
    for S6's share is a different error state.
-8. **Partial FEJ is worse than none.**
+8. **Partial FEJ is worse than none**, and so is a first estimate that is itself propagated on. Each
+   clone keeps the pose it was created with.
 9. **A fix that cures the symptom can worsen the disease.** Inflating R and gating on parallax both
    did.
 10. **Unit-proven is not system-proven.** Finite-difference check the assembled step, and validate

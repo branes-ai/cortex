@@ -1,6 +1,6 @@
 ---
 title: S4 — Visual Frontend
-description: Track generation — FAST detection + pyramidal KLT. The shipped primitives are sub-pixel accurate, but the frontend applies no forward-backward check and no RANSAC, so drifted tracks reach the backend un-gated.
+description: Track generation — FAST detection, pyramidal KLT, a forward-backward check and an epipolar RANSAC. What the missing checks cost, measured against ground truth.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -15,9 +15,8 @@ on synthetic textured imagery warped by a known translation.
 ## What it does
 
 FAST detection with grid-bucketed coverage and min-distance suppression; pyramidal
-**KLT** tracking frame-to-frame (the IMU gyro prior can seed the search); and — per
-the canonical contract — a **forward-backward** consistency check and **RANSAC** on
-the epipolar constraint to drop outliers before the backend.
+**KLT** tracking frame-to-frame; and a **forward-backward** consistency check and
+**RANSAC** on the epipolar constraint, which drop outliers before the backend.
 
 ## The contract
 
@@ -41,8 +40,8 @@ pattern, then tracks A→B and B→A with the **shipped** KLT to measure self-co
 | features detected (FAST) | 80 | level-0 corners |
 | forward-tracked (KLT) | 51 / 80 | status = Tracked |
 | forward-backward residual (median) | **0.0016 px** | tracks are self-consistent |
-| endpoint RMS (all backward-tracked) | **0.001 px** | the un-gated frontend's actual error |
-| RANSAC inlier ratio | **n/a** | RANSAC not shipped — no geometric gate applied |
+| endpoint RMS (all backward-tracked) | **0.001 px** | the KLT's own error, before the gates |
+| RANSAC inlier ratio | **n/a** | the probe runs the KLT alone, without the two gates |
 | grid coverage occupancy | **100 %** | 8×6 grid — well distributed |
 | mean track length | **7.3 frames** | over a 12-frame sequence |
 
@@ -88,34 +87,47 @@ these over the EuRoC image: KLT **flow vectors coloured by FB residual**, new
 detections, the coverage grid, a pyramid schematic, and a count HUD.
 
 Crucially — and unlike both the probe and the production path — `s4_inspect`
-**always** computes the forward-backward residual, even when the gate is disabled.
-That lets you *see* exactly which tracks a gate would cull on real imagery before
-committing to enabling `fb_max_residual` (below). It is the template member of the
+**always** computes the forward-backward residual, also with the gate disabled
+(`--fb-max 0`), so you can *see* which tracks the gate culls on real imagery. It is the template member of the
 trace-tapped, real-data inspector family (epic #371); see `tools/README.md`.
 
-## The S4 candidate — the outlier gate
+## The outlier gates
 
-By default the frontend applies **only KLT's own `Lost`/`OutOfBounds` status
-filter** — no forward-backward check, no RANSAC. On real data a track that drifts
-onto repetitive texture or across an occlusion follows KLT to a
-**confidently-wrong** location and reaches the
-[backend](s6-msckf-update.mdx) **at full weight** — the same
-"optimistic information" failure mode as the
-[S5 parallax gate](s5-triangulation.mdx).
+A track that drifts onto repetitive texture or across an occlusion follows the KLT
+to a confidently wrong place. The synthetic numbers above cannot show how often:
+the probe's texture has no such places. Scored on EuRoC against ground truth, up
+to half of the tracks were outliers. This was one of the main causes of the
+accuracy gap to OpenVINS; the full account is in
+[Closing the Gap](../../benchmarks/openvins-parity.mdx#s4-lost-features-reported-as-tracked). Going back to the old
+front end costs 0.91× → 1.21× today.
 
-A **forward-backward gate** is now implemented — `FrontendParams::fb_max_residual`
-re-tracks each survivor back to the previous frame and drops it if the round-trip
-error exceeds the threshold (the [S4-gate unit test](../diagnostic-methodology.mdx)
-confirms a strict gate drops every drifted track while a disabled gate keeps them).
-It ships **default-off** and doubles the per-frame KLT cost when enabled, so it
-awaits end-to-end validation before being turned on. (RANSAC remains future work —
-it needs an essential-matrix solver not yet in the codebase.)
+What ships (`FrontendParams`):
 
-<Aside type="caution" title="Status — gate implemented, default-off pending validation">
-  FAST + pyramidal KLT are accurate and well-distributed (measured). The
-  forward-backward outlier gate (`fb_max_residual`) is **implemented and
-  unit-tested** but ships **default-off** pending end-to-end validation; RANSAC and
-  a real-data measurement-σ calibration remain open. Both feed the #212
-  over-confidence by handing the filter correspondences it should not fully trust.
-  Tracked on [Engineering Status](../engineering-status.mdx).
+| Parameter | Value | Why |
+|---|---:|---|
+| `pyramid_levels` | 5 | three levels lose features that move tens of pixels a frame |
+| `klt.window_half` | 7 (15 px) | |
+| `klt.clip_window` | on | a window that crosses the image border is clipped, not rejected; rejecting lost over half of the new features on their first frame |
+| `fb_max_residual` | 1 px | track back to the previous frame and compare; costs a second KLT pass |
+| `ransac_threshold_px` | 1 px | epipolar RANSAC between the two frames |
+| `equalize` | off | histogram equalization: better on V1_03, worse on MH_04 and V1_01 |
+
+Clipping needs the two gates. Alone it raises the outlier share, because it keeps
+border features that then have to be judged.
+
+### Score the front end by itself (`s4_track_error`)
+
+```bash
+s4_track_error --dataset /path/to/V1_03_difficult/mav0            # the shipped front end
+s4_track_error --dataset … --set levels=3,fb=0,ransac=0,clip=0    # as it was
+```
+
+It runs the shipped stage on the images, triangulates every track from the
+*ground-truth* camera poses, and reports the reprojection residual: the pixel σ
+that S6's `R` has to describe, and the share of outliers that S6d has to reject.
+No filter is involved, so a filter defect cannot hide a front-end one.
+
+<Aside type="tip" title="Status — gated and measured">
+  Tracks more than 3 px off fell from 49.6% to 4.5% on V1_03 and from 15.1% to
+  2.3% on V1_01. The inliers measure 0.4–0.9 px, which is what sets `R` to 1 px.
 </Aside>

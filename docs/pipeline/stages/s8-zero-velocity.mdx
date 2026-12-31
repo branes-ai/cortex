@@ -1,36 +1,60 @@
 ---
-title: S8 — Zero-Velocity Update (optional)
-description: A stationarity pseudo-measurement that prevents drift while the platform is still. An optional robustness layer, not present in the cortex filter today.
+title: S8 — Zero-Velocity Update
+description: Recognizing a rest and holding the velocity at zero — why one camera cannot do that alone, and how track noise hid every rest from the detector.
 sidebar:
   label: "S8 — Zero-Velocity Update"
 ---
 
 import { Aside } from '@astrojs/starlight/components';
 
-An optional robustness layer: when the platform is detected to be **stationary**,
-apply a `v = 0` pseudo-measurement (and suppress clone insertion while still). This
-prevents the spurious motion and feature-starved drift that otherwise accumulate
-when the camera sees nothing new.
+When the platform is **at rest**, apply `v = 0` and `b_g = ω̄` as measurements, and
+add no clone until it moves again.
 
-## What it does
+## Why a still image is not enough
 
-Detect stationarity (low IMU specific-force/gyro variance + low visual disparity),
-then apply a zero-velocity pseudo-measurement that pins `v = 0`, and pause cloning
-until motion resumes.
+With one camera, features that do not move fit a camera at rest. They fit a moving
+camera just as well, if the features are far enough away. So the image does not hold
+the velocity, and the IMU cannot tell rest from constant velocity. In the test below
+the velocity estimate reaches 0.72 m/s within 10 s on the ground without S8.
 
 ## The contract
 
 | | |
 |---|---|
-| **Signature** | detect stationarity (IMU + visual disparity) → apply a `v = 0` pseudo-measurement; suppress clone insertion while still |
-| **Post / invariants** | prevents spurious motion / feature-starved drift while static · the detector must **not** false-positive during slow motion (a wrong `v = 0` constraint injects a bias) |
-| **cortex** | not present — a known canonical robustness layer |
+| **Signature** | detect rest (IMU + image) → `v = 0` and `b_g = ω̄` pseudo-measurements; no clone |
+| **Post / invariants** | the velocity stays near zero at rest · the detector must **not** fire in slow motion (a wrong `v = 0` biases the filter) |
+| **cortex** | `msckf/stages/s8_zero_velocity.hpp`, on by default (`VioConfig::zero_velocity_update`) |
 
-<Aside type="note" title="Status — optional, not implemented">
-  Zero-velocity updates are **not present** in the cortex filter. They are a
-  deployment-robustness feature (most valuable for ground vehicles and
-  hand-held/stop-and-go motion), and are **not relevant to the EuRoC #212
-  over-confidence**, which is measured on continuously-moving sequences. The main
-  design caution is detector precision: a false-positive during slow motion injects
-  a wrong `v = 0` constraint and biases the estimate.
+The detector needs both tests to pass over 0.25 s: the gyro rate varies by at most
+0.008 rad/s below 20 Hz, and the median feature displacement, less its noise, is at
+most 1 px.
+
+## The noise hid the rest
+
+The image test used to compare the displacement itself with 1 px. Track noise of 1 px
+displaces a still feature by a median of about 1.7 px between two frames, so the
+detector never fired, and the filter lost its velocity at every rest.
+
+Noise displaces a feature as much over one frame as over five; motion adds up. The
+one-frame median therefore measures the noise, and it is subtracted in quadrature:
+
+| Median displacement (px) | over 5 frames, less the noise | one frame |
+|---|---:|---:|
+| at rest, 1 px of noise | 0 | 1.66 |
+| moving 0.6 px per frame, same noise | 2.75 | |
+
+| 10 s at rest | frames held | largest speed in the last second |
+|---|---:|---:|
+| 0.3 px of noise | 191 | 0.002 m/s |
+| 1 px of noise | 183 (0 before) | 0.003 m/s (0.72 before) |
+
+`tests/sdk/rest_observability.cpp` pins all of these. EuRoC's real tracks are
+quieter than 1 px at rest, so the fault did not show there. It was found on ideal
+tracks, by [the consistency gate](../../benchmarks/euroc-baseline.mdx#the-consistency-gate).
+
+<Aside type="note" title="Status — shipped">
+  Before the noise was subtracted, the detector fired at none of the 24,353 EuRoC
+  frames that move faster than 0.05 m/s, and at 47–78% of the frames at rest (#600).
+  That count has not been repeated with the new test. A detection curve over
+  thresholds has not been measured either.
 </Aside>

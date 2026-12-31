@@ -1,0 +1,330 @@
+---
+title: Closing the Gap to OpenVINS
+description: Where the 2.6× accuracy gap to OpenVINS came from, stage by stage — what was wrong, why, how it was found and fixed, what it cost, and the test that keeps it fixed.
+sidebar:
+  label: "Closing the Gap to OpenVINS"
+---
+
+import { Aside } from '@astrojs/starlight/components';
+import Issue from '@site/components/Issue.astro';
+
+cortex scored 2.6× OpenVINS mono's error on EuRoC (window 4-DoF ATE, median over
+the 11 sequences; [the baseline](euroc-baseline.mdx)). This page follows every
+stage of the pipeline and says where that came from.
+
+| Median over the 11 sequences | Before | Now | OpenVINS mono |
+|---|---:|---:|---:|
+| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.91×** | 1 |
+| Worst sequence, same ratio | 4.4× | **1.5×** | 1 |
+| Translation RPE ÷ OpenVINS mono | — | 1.13× | 1 |
+| Rotation RPE | 1.57° | 1.27° | 1.07° |
+
+What each part is worth, measured by taking it out of the final version:
+
+| Taken out | Median ATE ratio | Worst sequence |
+|---|---:|---:|
+| nothing | **0.91×** | **1.5×** |
+| S6: `R` of 1 px (back to 4.6 px) | 1.87× | 3.9× |
+| S7 and the first-estimates Jacobians | 1.52× | 3.4× |
+| S7 landmarks | 1.29× | 2.0× |
+| S4: gates, clipped window, five levels | 1.21× | 2.0× |
+| S8: zero-velocity update (#600, already there) | 0.88× | **1067×** (V1_03 diverges) |
+| S1: static start (dynamic alignment forced) | 0.86× | **22,328×** (V1_02; V1_03 107×) |
+| S0/S6: noise through the lens | 0.87× | 1.7× |
+| S6d: α = 0.01 (back to 0.05) | 0.91× | 1.5× |
+
+The last two make no measurable difference on EuRoC. The lens correction is kept
+because the filter is measurably inconsistent without it
+([below](#s0s6-the-noise-goes-through-the-lens)).
+
+<Aside type="caution" title="What this result is and is not">
+  - The median ATE is at parity. **V1_02 and V1_03 are not:** they stay at about 1.5×
+    (0.085 and 0.102 m against 0.058 and 0.067 m) at every setting tried, except that
+    histogram equalization brings V1_03 to 1.2× and makes the median worse (1.12×).
+    Relative motion is slightly behind, see the table.
+  - These settings were chosen on the same 11 sequences they are scored on. No
+    held-out dataset has been run.
+  - Changes that should not matter move the median by about ±0.1×: 10, 11, 13, 14 and
+    15 clones give 0.89×, 0.91×, 0.80×, 1.03× and 1.04×. A smaller difference says
+    nothing.
+  - OpenVINS's own numbers are the recorded aggregates of the unmodified binary.
+    Its source, configuration and per-frame output were not read
+    ([ADR 0002](../adr/0002-no-gpl-clean-room-policy.md)): every comparison of
+    methods here is with the published papers.
+</Aside>
+
+## The verdict per stage
+
+| Stage | Against the published method | Share of the gap on EuRoC |
+|---|---|---|
+| S0 sensor model | same model; the **noise** ignored the distortion | not measurable; a consistency fault, fixed |
+| S1 initialization | different method; one known failure on a moving start | none on the shipped path; **open** |
+| S2 propagation | no first estimates in Φ | with S3 and S6, fixed |
+| S3 augmentation | the clone's first estimate was not kept | with S2 and S6, fixed |
+| S4 front end | no forward-backward check, no RANSAC, three pyramid levels | large, fixed; what is left on V1_02 and V1_03 is not explained |
+| S5 triangulation | no parallax gate, like before | none; a gate was tried and removed |
+| S6 update | `R` 4.6× too wide; no first estimates in H | **the largest**, fixed |
+| S7 SLAM features | missing | large, fixed (MSCKF backend only) |
+| S8 zero velocity | present since <Issue id={600} />; track noise hid the rest | none on EuRoC; a fault at 1 px of noise, fixed |
+| S9 marginalization | exact | none |
+| S10 calibration | extrinsics only; no intrinsics, no time offset (<Issue id={332} />) | **none on EuRoC**; a missing feature |
+
+## Why the defects hid each other
+
+`R` was 4.6 px while a correctly tracked feature is off by 0.4–0.9 px. That
+looks like bad tuning. It was a workaround: the front end passed on up to half its
+tracks as outliers, and the filter gained false certainty about yaw. A wide `R`
+kept both from wrecking it.
+
+- **`R` alone.** Setting 1 px in the old version improves the median from 2.6× to
+  1.59×, and V2_03 then ends 1 km away. With one of eleven diverging, that looked like
+  the over-confidence of <Issue id={212} />, and `R` stayed wide.
+- **Better tracks alone** gain little, because a filter that trusts every track to
+  4.6 px cannot use them. That is why the ideal-track experiment concluded that "the
+  estimator owns the gap".
+- **First-estimates Jacobians** were dismissed for a different reason: they had been
+  implemented wrongly ([below](#s2-s3-and-s6-yaw-information-from-nowhere)).
+
+The measurements were right; the conclusion "this stage is not the cause" held only
+next to the other defects. So a stage has to be scored **on its own output against
+ground truth**, not only by what the assembled filter does when it changes. For S4
+no such score existed; `s4_track_error` is it.
+
+## S4: lost features reported as tracked
+
+**What.** The KLT returned a position for features it had lost, and nothing
+checked them. The [ideal-track split](euroc-baseline.mdx#front-end-or-estimator)
+had concluded that "the estimator owns the gap".
+
+**How it was found.** `s4_track_error` runs the shipped front end on the images
+and triangulates each track from the *ground-truth* poses, with no filter. The
+reprojection residual is then the track's own error. Share of tracks more than
+3 px off:
+
+| Sequence | Before | After |
+|---|---:|---:|
+| V1_03 | 49.6% | 4.5% |
+| V2_02 | 34.4% | 1.1% |
+| V1_01 | 15.1% | 2.3% |
+| MH_04 | 14.6% | 3.7% |
+| MH_01 | 11.6% | 6.0% |
+
+**Why.** Three things were missing: a forward-backward check, an epipolar
+RANSAC, and pyramid levels for fast motion (three levels of a 752-pixel image
+cannot follow a feature that jumps 60 px). A fourth fault rejected good tracks:
+any feature whose KLT window crossed the image border was declared lost, at every
+pyramid level, so more than half of the new features died on their first frame
+(<Issue id={474} />).
+
+**Fix.** Five levels, a 15-pixel window clipped at the border, a 1 px
+forward-backward limit and a 1 px epipolar RANSAC (`FrontendParams`). The parts
+do not work separately: clipping alone *raises* the outlier share, because it
+keeps border features that the two gates must then judge.
+
+**Tests.** `tests/cv/klt_tracker.cpp` (clipped window), `tests/sdk/two_view_sfm.cpp`
+(`epipolar_inliers`), `tests/tools/stage_bench_s4_s5.cpp` (first-frame loss 0%
+clipped, over 50% with the old rule), `tests/tools/track_error.cpp` (the meter
+reads back a known noise within 5% and a known outlier share within 2 points).
+
+## S6: an R that described the outliers
+
+**What.** `camera_noise_normalized` was 0.01, which is 4.6 px on cam0.
+
+**How it was found.** The same tool measures the inliers: 0.4–0.9 px.
+
+**Fix.** 2.18e-3, one pixel at EuRoC's focal length. A camera with another focal
+length needs 1/f. An earlier version of the fixes gave 1.00× at 0.7 px, 0.90× at
+1 px and 1.07× at 1.4 px: a shallow optimum.
+
+**Test.** `tests/sdk/calibration_probe.cpp`, "an R of 4.6 px against 1 px tracks
+costs accuracy".
+
+## S0/S6: the noise goes through the lens
+
+**What.** The filter works in undistorted coordinates and used one σ for every
+feature. Pixel noise is isotropic in the *image*. Undoing EuRoC's barrel
+distortion stretches it, radially most:
+
+| Distance from the image center (px) | 91 | 175 | 249 | 311 | 362 |
+|---|---:|---:|---:|---:|---:|
+| True radial σ ÷ assumed σ | 1.03 | 1.14 | 1.35 | 1.65 | 1.92 |
+
+A feature near the edge was trusted up to 1.9 times too much in σ, 3.7 times in
+information. The published measurement model is written in raw pixels and
+carries the distortion's Jacobian, so it does not have this fault.
+
+**How it was found.** By a test that failed. On a synthetic world with exactly
+1 px of noise, telling the filter 4.6 px gave a *better* trajectory (0.009 m)
+than telling it the truth (0.014 m), over 16 seeds, with the gate off, without S7
+and without IMU noise. A consistent filter cannot prefer a wrong R. Drawing the
+same noise in undistorted coordinates removed the effect, which left only the
+lens.
+
+**It had been seen before.** <Issue id={613} /> found the stretch while building
+the consistency gate, and changed the *bench* to draw its noise the way the filter
+assumed. That made the bench self-consistent and hid a real fault of the filter.
+The gate now draws its noise in the image.
+
+**Fix.** Each residual and its Jacobian rows are multiplied by the distortion's
+Jacobian at the observation (`PixelNoise`, `VioConfig::noise_through_distortion`).
+Triangulation, the null-space projection, the χ² gate and S7 then all see
+isotropic noise. The R-IEKF has the same weighting.
+
+| Synthetic, matched 1 px noise | ATE before | ATE after |
+|---|---:|---:|
+| FEJ, no S7 (16 seeds) | 0.032 m | 0.021 m |
+| FEJ and S7 (16 seeds) | 0.014 m | 0.009 m |
+
+On real EuRoC it changes nothing measurable (0.87× without, 0.91× with): the real
+tracks' error is not only pixel noise. It matters for the filter's own claims.
+
+**Tests.** `tests/sdk/pixel_noise.cpp`: the noise at 350 px from the center is
+1.87 × 1.25 px before weighting and 1.00 px in every direction after; the NIS per
+degree of freedom of edge tracks is 1.36 before and 1.00 after.
+`tests/sdk/calibration_probe.cpp`, "R that ignores the lens distortion costs
+accuracy".
+
+## S2, S3 and S6: yaw information from nowhere
+
+**What.** Nothing in a camera and an IMU observes heading. The filter's yaw σ
+nevertheless fell to 15% of its starting value
+([the consistency gate](euroc-baseline.mdx#the-consistency-gate)).
+
+**Why.** Each update moves the state. The next Jacobian is taken at the new
+state, so the direction it leaves unobservable differs a little from the last
+one, and the difference counts as information about yaw. The observability ledger
+had already put 95–99% of the leak on that S6 step (<Issue id={480} />).
+
+**Fix.** First-estimates Jacobians (Huang, Mourikis and Roumeliotis 2010; Li and
+Mourikis 2013): every Jacobian is taken at the first estimate of the pose it
+involves, the residual stays at the current one. In S2, Φ is written in the
+estimates at the two ends of the step.
+
+**Why the earlier attempt failed.** It kept *one* first estimate of the IMU state
+and propagated it forever, so the linearization point drifted away by dead
+reckoning (V1_01 went to 2281 m). Here the first estimate of a pose is what
+propagation gave at that time, and each step starts from it.
+
+| V1_01 | Without | With |
+|---|---:|---:|
+| Spurious yaw information (rad⁻²) | 1.9e11 | 3.3e-10 |
+| Yaw σ at the end (rad) | 0.0096 | 0.089 |
+| Yaw NEES (target 1) | 4.6 | 0.68 |
+
+**Tests.** `tests/sdk/msckf_fej.cpp`, `tests/tools/observability_ledger.cpp`, and
+the matched-noise controls in `tests/sdk/calibration_probe.cpp`.
+
+**Known limit.** If the filter first runs 1.5 s on the IMU alone, the first image
+corrects the state by tenths of a radian, and the first estimates are then a bad
+place to linearize: the error grows about 7× (roll/pitch NEES near 9). A test pins
+this. A camera that streams from the start avoids it.
+
+## S7: features that outlive the window
+
+**What.** The MSCKF uses each track once, at the latest when it spans the 11-clone
+window, half a second. A feature seen for ten seconds was used as twenty unrelated
+features, so nothing tied the pose to where the feature was ten seconds ago.
+
+**Fix.** Up to 50 tracks that span the window move into the state and update it
+every frame (Li and Mourikis 2013). They enter by delayed initialization, which
+uses the track's information exactly once.
+
+**It needs FEJ.** A landmark is updated every frame, so without first estimates
+it collects spurious yaw information every frame:
+
+| Matched noise, 8 seeds | Yaw σ kept | Yaw NEES (target 1) |
+|---|---:|---:|
+| S7 with FEJ | 99% | 0.0 |
+| S7 without FEJ | **1%** | **717** |
+
+**Tests.** `tests/sdk/msckf_slam_features.cpp`: initializing a landmark and
+dropping it again leaves exactly what the MSCKF update of that track leaves;
+slipped landmarks are dropped; uncertain ones are not admitted.
+`tests/sdk/calibration_probe.cpp` pins the table.
+
+## S5: a parallax gate that made things worse
+
+**What.** Halfway through this work MH_03 diverged with a window of 12 clones (43 m)
+and 13 (5.6 km), but not with 10, 11 or 14. A 1° lower limit on parallax cured it, and
+the median did not suffer.
+
+**What it did.** On the consistency gate's draws with 1 px of noise, 11 of the 66
+matched runs diverged, against 2 before. In a slow start no track has 1° of
+parallax, so the filter ran on the IMU alone until the motion was fast. The likely
+rest of the story is the [known limit](#s2-s3-and-s6-yaw-information-from-nowhere) of
+first-estimates Jacobians: a late, large first correction. On the draws that were
+rerun one by one, taking the gate out ended the divergence (MH_03 seed 1: 21 km →
+0.19 m).
+
+**Fix.** No gate (`min_parallax_deg = 0`). MH_03, V2_03 and V1_02 now converge at all
+of 10 to 15 clones either way, so what the gate had cured is gone. On EuRoC itself it
+makes no difference (0.90×).
+
+**The lesson** is the one above again: a cure chosen while other defects were still
+there. The real sequences never showed the harm. The gate with known noise did.
+
+## S8: noise that hid every rest
+
+**What.** On the consistency gate's draws with 1 px of noise, S8 never recognized a
+rest. Taking the parallax gate out had already cut the divergences from 11 to 1; this
+fault cost accuracy on top (V1_01 seed 1: 0.019 → 0.007 m, MH_03 seed 1: 0.189 →
+0.133 m).
+
+**Why.** It compared the features' displacement over five frames with 1 px. Track
+noise of 1 px alone gives 1.7 px. And without S8 nothing holds a single camera's
+velocity at rest: features that do not move could be infinitely far away.
+
+**Fix.** Noise displaces a feature as much over one frame as over five, motion adds
+up, so the one-frame median is subtracted in quadrature
+([S8](../pipeline/stages/s8-zero-velocity.mdx#the-noise-hid-the-rest)).
+
+**Test.** `tests/sdk/rest_observability.cpp`: ten seconds at rest with 1 px of noise
+end at 0.003 m/s instead of 0.72 m/s, and a slow motion of 0.6 px per frame is not
+taken for a rest.
+
+## S1: one failure left
+
+After that, 1 of the gate's 66 matched runs diverges, in both
+backends: MH_04, 1 px, seed 2. The drone is already moving at 0.4 m/s when the filter
+starts, and the seed says it is nearly still. The filter then explains the missing
+motion by tilt. A wider prior for the seed's velocity (0.3, 0.5 and 1 m/s) moved the
+divergence to MH_01 instead of removing it, so it was not kept. Forcing the dynamic
+alignment on every sequence makes V1_02 and V1_03 diverge on real data. Both say the
+same: **the dynamic alignment is the weakest part that is left**. EuRoC's score does not
+show it, because by default only MH_01 and MH_02 start with it, and it works there.
+
+## S6d: α = 0.01
+
+V2_03 diverged at 14 and 15 clones with α = 0.05 at one point, because the gate then
+rejects 5% of *good* tracks even when the state is right. α went to 0.01. With the
+final version 0.05 is just as good (0.91× at 11 clones, 0.97× at 14), so this setting
+is no longer supported by a measurement. It does no harm either.
+
+## S10: not the cause on EuRoC
+
+OpenVINS can also estimate the camera's intrinsics and time offset. cortex cannot.
+If that mattered here, some *wrong* calibration would score better than the
+published one. `vio_pipeline --set td_ms=…` and `focal_scale=…` put the error in:
+
+| Change (measured just before the S5 and S8 changes) | Median | Worst |
+|---|---:|---:|
+| none | **0.90×** | **1.54×** |
+| images 5 ms earlier / later | 1.38× / 1.14× | 5.2× / 5.6× |
+| images 2 ms earlier / later | 1.12× / 1.07× | 3.1× / 2.2× |
+| focal length −0.5% / +0.5% | 0.97× / 1.06× | 1.79× / 1.79× |
+| extrinsics estimated online | 1.07× | 1.62× |
+
+The published calibration is the best point of every row, so there is nothing for
+those states to recover on this dataset. The first two rows also say what they are
+worth on a rig that is not calibrated this well: 5 ms of offset costs a factor of
+five on the fast sequences. The missing states stay open as <Issue id={332} />.
+
+## What is still open
+
+- V1_02 and V1_03, at 1.5×. With ideal tracks of 1 px they score 0.2× and 0.1×, so the
+  rest of their gap is in the real tracks.
+- The dynamic alignment of a moving start ([S1](#s1-one-failure-left)).
+- S7 for the R-IEKF, which is at 1.25× without it.
+- Yaw σ on the gate's MH_03 draws falls to a third in the MSCKF and a tenth in the
+  R-IEKF. The cause is not known.
+- A dataset that none of this was tuned on.

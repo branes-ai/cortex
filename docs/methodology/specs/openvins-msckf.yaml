@@ -188,9 +188,6 @@ nodes:
     tests:
       - {file: tests/sdk/msckf_stages.cpp, case: "S4_frontend ingests observations"}
     status: implemented
-    deviations:
-      - no RANSAC outlier rejection in the front end; the S6d gate carries it
-      - "the shipped default churns (>50% of new tracks lost on their first frame); the border margin is opt-in (#474, #574)"
 
   - id: initialize
     stage: S1a
@@ -301,8 +298,6 @@ nodes:
         chosen: "diagonal, σ²·dt per state"
         alternatives: ["G·Q·Gᵀ with the θ–v–p correlations (geneva2020)"]
         reason: "#212's S2 probe found the full Q_d did not change the over-confidence (docs/pipeline/stages/s2-imu-propagation.mdx)"
-    deviations:
-      - "no first-estimates Jacobians on Φ (FEJ, #606)"
 
   - id: augment
     stage: S3
@@ -367,13 +362,12 @@ nodes:
     status: implemented
     precision: {policy: "T6, T6e (msckf/stage_types.hpp)", note: "S6e writes P: double on EuRoC (#532); the carried square-root factor holds in posit32"}
     deviations:
-      - "no first-estimates Jacobians on H (FEJ, #606); the yaw leak is S6 moving the mean (95–99%, #480)"
       - S6c compression is the identity (one feature per update leaves 2m − 3 rows)
     decisions:
       - question: the S6d gate line
-        chosen: "the χ²₁₋α(dof) quantile, α = 0.05"
+        chosen: "the χ²₁₋α(dof) quantile, α = 0.01"
         alternatives: ["5 per dof (before #481)"]
-        reason: "#481: it admits 1 − α of consistent inliers at every dof; the per-dof line admitted most 2σ-biased short tracks"
+        reason: "#481: it admits 1 − α of consistent inliers at every dof; the per-dof line admitted most 2σ-biased short tracks. α = 0.05 once diverged on V2_03 at 14 and 15 clones; with the final version both are equal"
       - question: S6c compression
         chosen: none (the identity)
         alternatives: ["QR to n + 1 rows (geneva2020)"]
@@ -424,7 +418,18 @@ nodes:
     reads: [FilterState, TrackDB]
     writes: [FilterState]
     source: {ref: geneva2020, where: SLAM features}
-    status: missing
+    pre:
+      - "first-estimates Jacobians on: without them the landmarks drain the yaw σ"
+    post:
+      - "delayed initialization uses the track's information exactly once"
+      - "a landmark that slipped is dropped"
+    code: sdk/include/branes/sdk/msckf/stages/s7_slam_features.hpp
+    bench: {file: tests/sdk/msckf_slam_features.cpp, case: "S7: delayed initialization uses the track's information exactly once"}
+    tests:
+      - {file: tests/sdk/msckf_slam_features.cpp, case: "S7: a landmark whose track slipped is gated, then dropped"}
+    status: implemented
+    deviations:
+      - global 3-parameter positions only; no anchored inverse depth
 
   - id: online_calib
     stage: S10
@@ -470,11 +475,13 @@ schedule:
         - {call: seed_state, when: a seed is ready, note: then return}
         - {call: propagate, note: to the image time, the last sample held (the rest of the interval follows on the next sample)}
         - {call: zero_velocity, when: at rest, note: then return; the frame adds no clone}
-        - {call: msckf_update, foreach: track touching the oldest clone, when: window full}
-        - {call: marginalize, when: window full}
         - {call: augment}
         - {call: triangulate, foreach: ended track (ascending id)}
         - {call: msckf_update, foreach: ended track (ascending id)}
+        - {call: slam_update, when: landmarks in the state were seen, note: every one of them in one update}
+        - {call: slam_update, foreach: track that spans the window and is still seen, when: window full and a landmark slot is free, note: delayed initialization}
+        - {call: msckf_update, foreach: other track touching the oldest clone, when: window full}
+        - {call: marginalize, when: window full}
 
 # ── What the whole graph must satisfy ────────────────────────────────────────
 system_invariants:
@@ -492,15 +499,15 @@ system_invariants:
   - id: gauge
     text: no information gained along global yaw and translation (the 4-D unobservable space)
     check: {file: tests/tools/observability_ledger.cpp, case: "Observability ledger: on the synthetic world the leak is yaw"}
-    status: failing
-    note: the yaw leak (#480); fixed structurally by FEJ (#606) or the R-IEKF (#608)
+    status: holds
+    note: "the yaw leak (#480) is closed by first-estimates Jacobians (#606): V1_01 1.9e11 → 3.3e-10 rad⁻²"
   - id: consistency_gate
     text: told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks)
     check: {file: scripts/euroc-consistency.sh}
     status: failing
-    note: "with one truth, S2 integrating both samples (#616) and the tilt–bias seed prior (#609), median NIS 1.00: fails 1 (2 of 66 at 1 px, MH_03 and MH_04, the same draws as the R-IEKF: moving starts' velocity seeds, not the tilt), passes 2 (0.36× vs 0.64×; 0.25× vs 0.58×), fails 3 (yaw σ ratio 0.152: the S6 yaw leak, #480)"
+    note: "median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.14× vs 0.29×; 0.09× vs 0.25×), passes 3 (0.821)"
   - id: accuracy
     text: 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences
     check: {file: scripts/euroc-baseline.sh}
     status: failing
-    note: median 2.8× OpenVINS mono (#595)
+    note: "ATE median 0.91× OpenVINS mono, worst 1.5× (V1_02, V1_03); translation RPE 1.13×; rotation RPE 1.27° vs 1.07°"
