@@ -212,7 +212,8 @@ struct UpdateResult {
 
 /// Update with every landmark observed in the newest clone: each passes the χ²
 /// gate on its own, and the survivors are applied together, linearized at one
-/// state. A landmark gated `kMaxGated` times in a row is dropped.
+/// state. A landmark gated `kMaxGated` frames in a row is dropped; a frame counts
+/// as gated if no camera's observation passed.
 /// Precondition: the newest clone was taken at the observations' time.
 template <math::Scalar T, class Cov>
 UpdateResult<T>
@@ -223,15 +224,18 @@ update(State<T, Cov>& s, const CameraUpdater<T>& updater, std::span<const Observ
         return out;
     const std::size_t n = s.dim(), clone = s.clones.size() - 1, coff = s.clone_offset(clone);
     std::vector<ProjectedMeasurement<T>> kept;
+    enum class Seen : char { no, behind, gated, accepted };
+    std::vector<Seen> seen(s.landmarks.size(), Seen::no);  // this frame, over all cameras
     for (const auto& o : observations) {
         const auto it =
             std::find_if(s.landmarks.begin(), s.landmarks.end(), [&](const auto& l) { return l.id == o.id; });
         if (it == s.landmarks.end())
             continue;
+        auto& verdict = seen[static_cast<std::size_t>(it - s.landmarks.begin())];
         const CameraObservation<T> co{clone, o.camera_index, o.xy};
         auto J = updater.landmark_jacobians(s, co, it->p, s.fej ? it->p_first : it->p);
         if (!J.valid) {
-            it->gated = kMaxGated;  // behind the camera: the estimate is wrong
+            verdict = std::max(verdict, Seen::behind);
             continue;
         }
         math::lie::detail::Vec<T, 2> res{{o.xy[0] - J.h[0], o.xy[1] - J.h[1]}};
@@ -253,12 +257,21 @@ update(State<T, Cov>& s, const CameraUpdater<T>& updater, std::span<const Observ
         const auto gate = updater.gate(s, m, true);
         out.nis.push_back(gate.nis);
         if (!gate.accepted) {
-            ++it->gated;
+            verdict = std::max(verdict, Seen::gated);
             ++out.gated;
             continue;
         }
-        it->gated = 0;
+        verdict = Seen::accepted;
         kept.push_back(std::move(m));
+    }
+    for (std::size_t l = 0; l < seen.size(); ++l) {
+        auto& gated = s.landmarks[l].gated;
+        if (seen[l] == Seen::accepted)
+            gated = 0;
+        else if (seen[l] == Seen::gated)
+            ++gated;
+        else if (seen[l] == Seen::behind)
+            gated = kMaxGated;  // behind the camera: the estimate is wrong
     }
     out.used = kept.size();
     if (!kept.empty()) {

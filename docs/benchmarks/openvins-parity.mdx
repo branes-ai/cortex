@@ -159,7 +159,8 @@ carries the distortion's Jacobian, so it does not have this fault.
 **How it was found.** By a test that failed. On a synthetic world with exactly
 1 px of noise, telling the filter 4.6 px gave a *better* trajectory (0.009 m)
 than telling it the truth (0.014 m), over 16 seeds, with the gate off, without S7
-and without IMU noise. A consistent filter cannot prefer a wrong R. Drawing the
+and without IMU noise. Something
+in the measurement model had to be off. Drawing the
 same noise in undistorted coordinates removed the effect, which left only the
 lens.
 

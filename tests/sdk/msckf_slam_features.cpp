@@ -153,6 +153,30 @@ TEST_CASE("S7: a landmark whose track slipped is gated, then dropped", "[sdk][st
             REQUIRE(P(i, j) == Q(i, j));
 }
 
+TEST_CASE("S7: the gate counts frames, not cameras", "[sdk][stages][s7]") {
+    // Two cameras at one place: a frame both reject is one gated frame, and one
+    // that either accepts is a good one, whichever camera comes first.
+    ms::CameraUpdaterOptions<T> o;
+    o.normalized_sigma = kSigma;
+    const ms::CameraUpdater<T> up(std::vector<ms::CameraExtrinsics<T>>(2), o);
+    for (const bool good_first : {true, false}) {
+        auto s = window<ms::FullCovariance<T>>(6);
+        REQUIRE(s7::initialize(s, up, 7, track_of(s, kFeature)).added);
+        (void)st::s3_augmentation::apply(s, 6.0);
+        const Vec2 good = view(s, s.clones.size() - 1, s.landmarks[0].p);
+        const Vec2 bad{{good[0] + 1.0, good[1]}};
+        const std::vector<s7::Observation<T>> both{{7, 0, bad}, {7, 1, bad}};
+        REQUIRE(s7::update(s, up, std::span<const s7::Observation<T>>{both}).gated == 2);
+        REQUIRE(s.landmarks.size() == 1);
+        REQUIRE(s.landmarks[0].gated == 1);
+        const std::vector<s7::Observation<T>> one{{7, 0, good_first ? good : bad}, {7, 1, good_first ? bad : good}};
+        const auto r = s7::update(s, up, std::span<const s7::Observation<T>>{one});
+        REQUIRE(r.used == 1);
+        REQUIRE(s.landmarks.size() == 1);
+        REQUIRE(s.landmarks[0].gated == 0);
+    }
+}
+
 TEST_CASE("S7: a feature too uncertain for its depth is left to the MSCKF", "[sdk][stages][s7]") {
     auto s = window<ms::FullCovariance<T>>(6);
     const std::size_t d = s.dim();
