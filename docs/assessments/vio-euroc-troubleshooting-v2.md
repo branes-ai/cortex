@@ -1,5 +1,9 @@
 # VIO troubleshooting
 
+> **Historical log.** This is the raw output of a troubleshooting session. Later entries revise earlier ones, and
+> its numbers and conclusions are not current. For the current status see
+> [Closing the Gap](../benchmarks/openvins-parity.mdx).
+
 Both discriminator runs are in. Here's the complete motion-spectrum table:
 
 |  Sequence  |   motion   | ATE  | NIS (≈1) | innov bias (mean_z) | innov corr (lag1) | NEES (≈15) | attitude-NEES |
@@ -474,7 +478,7 @@ runs).
 The thread's standing summary and open questions (unchanged from my last report):
 - Keeper: the observability probe (PR #338) — it localized #212 to the yaw null-space leak by measurement.
 - Measured negative result: both hand-rolled FEJ variants diverge (PRs #340/#341); don't merge the FEJ code to main.
-- Path forward: R-IEKF (state-independent Jacobians → yaw observable by construction), with the probe as the acceptance gate.
+- Path forward: R-IEKF (state-independent Jacobians → yaw stays unobservable by construction), with the probe as the acceptance gate.
 
 Your call whenever you're ready: scope R-IEKF, and/or sort the merge plan (probe + docs verdict → main; FEJ branches parked as the recorded experiment).
 
@@ -649,7 +653,7 @@ or pick up the t_d Tier-2 thread?
 │ 0.040           │            0.1670 │            7.3e-17 │
 └─────────────────┴───────────────────┴────────────────────┘
 
-The standard body-frame yaw leak rises with clone drift (the #212 mechanism); the right-invariant leak stays flat at machine-ε for every σ — yaw observable
+The standard body-frame yaw leak rises with clone drift (the #212 mechanism); the right-invariant leak stays flat at machine-ε for every σ — yaw stays unobservable
 by construction, no FEJ. Phase-A go/no-go = GO. Let me format, clean-rebuild, and commit:
 
 ● The Phase-A spike is done and shipped as PR #349 — and it's a GO.

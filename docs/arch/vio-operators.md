@@ -6,7 +6,7 @@ This document defines the clear delineation between the framework's resource man
 
 ```mermaid
 graph TD
-    subgraph "Hardware Layer (Rust/SoC)"
+    subgraph "Hardware Layer (Rust/KPU)"
         RM[Resource Manager]
         MP[Memory Provider]
         DMA[DMA Controller]

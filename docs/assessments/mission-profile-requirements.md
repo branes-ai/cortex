@@ -10,7 +10,7 @@
 | **1.2 Factor Graph Opt.** | 500 Hz | 4.60 GFLOPS | FP32 | **27.60 GB/s** | Vector SIMD register file width |
 | **1.3 Non-Linear MPC** | 500 Hz | 1.33 TFLOPS | FP32 | **7.98 TB/s** | High TFLOPS dense FP32 execution blocks |
 | **1.4 Tightly-Coupled VIO** | 100 Hz | 15 GFLOPS | FP32 | **90 GB/s** | Sparse linear algebra memory stalls |
-| **1.5 Map-Based VPS** | 5 Hz | 40 TOPS | INT8 / FP16 | **60 TB/s** | LPDDR streaming to Tensor pipelines |
+| **1.5 Map-Based VPS** | 5 Hz | 40 TOPS | INT8 / FP16 | **60 TB/s** (internal) | Tensor pipeline RF-to-ALU bus; map streaming from LPDDR is separate, < 25 GB/s |
 
 ---
 

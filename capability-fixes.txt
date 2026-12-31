@@ -1,3 +1,0 @@
-Do the prerequisites before #212: #264 (NEES/NIS — the keystone) + #268 (stream characterization, incl. Allan→Q) + #266 (GT-injection harness). With those,
-#212 becomes a ~one-day measurement (the three CHARACTERIZE probes in §E, each with a predicted signature) instead of another multi-iteration search. I'd
-explicitly not edit the estimator for #212 until its 18% RPE is traced to a named contract violation with a matching instrument reading.

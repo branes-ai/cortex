@@ -11,7 +11,7 @@ The project is structured as a Core Framework Monorepo designed for high-perform
 Adapter" pattern to remain middleware-agnostic while supporting industry standards like Zenoh and ROS 2.
 
 * Language Hybridization:
-   * Rust (core/): Acts as the Resource Manager. It handles hardware-specific concerns: memory pooling, DMA transfers, and SoC task scheduling. It uses the
+   * Rust (core/): Acts as the Resource Manager. It handles hardware-specific concerns: memory pooling, DMA transfers, and KPU task scheduling. It uses the
      cxx crate for a safe, zero-cost bridge to C++.
    * C++ (sdk/, math/, cv/): Implements the Mathematical Operators. These are header-only, C++20, type-generic (supporting float, double, and custom
      arithmetic) implementations of VIO, SLAM, and SfM algorithms.
@@ -32,7 +32,7 @@ Adapter" pattern to remain middleware-agnostic while supporting industry standar
 │ Math           │ Linear Algebra    │ MTL5 (Matrix Template Library) + Lie Group types (SO3, SE3, SE23).   │
 │ Initialization │ Bootstrap         │ Static (stationary) and Dynamic (Visual-Inertial SfM) alignment.     │
 │ State          │ Window Management │ Sliding window of "cloned" IMU poses for visual constraints.         │
-│ Hardware HAL   │ Resource Mgmt     │ Rust-based MemoryProvider with SITL (POSIX Shm) and SoC (DMA) paths. │
+│ Hardware HAL   │ Resource Mgmt     │ Rust-based MemoryProvider with SITL (POSIX Shm) and KPU (DMA) paths. │
 └────────────────┴───────────────────┴──────────────────────────────────────────────────────────────────────┘
 ---
 
@@ -227,7 +227,9 @@ This is where the leak happens. The Jacobian must use the anchor, but the residu
 ---
 
 3. The "Master Prompt" for the Agent
-Copy and paste this into your next turn with Gemini CLI or Claude Code. This uses the Context Isolation methodology.
+**Superseded: a historical experiment, do not run this prompt.** The FEJ attempt that followed it raised the over-confidence, and the work moved to the R-IEKF. For the current status see [Closing the Gap](../benchmarks/openvins-parity.mdx).
+
+The original instruction was to paste this into the next turn with Gemini CLI or Claude Code, using the Context Isolation methodology.
 
 > Directive: Surgical Implementation of FEJ (First-Estimate Jacobians)
 >

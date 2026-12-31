@@ -27,11 +27,11 @@ To solve this, modern VIO pipelines do not treat extrinsic calibration parameter
 
 ### Continuous-Time Optimization
 
-In optimization-based VIO frameworks (such as OKVIS, VINS-Mono, or ORB-SLAM3), the transformation matrix parameters ($R_{c}^{i}, p_{c}^{i}$) and the IMU time-offset ($\Delta t$) are added directly to the state vector alongside the robot's position, velocity, and attitude:
+In optimization-based VIO frameworks that calibrate online (VINS-Mono, for example, when configured to), the transformation matrix parameters ($R_{c}^{i}, p_{c}^{i}$) and the IMU time-offset ($\Delta t$) can be added directly to the state vector alongside the robot's position, velocity, and attitude:
 
 $$\mathcal{X} = [x_k, v_k, R_k, b_a, b_g, \dots, R_{c}^{i}, p_{c}^{i}, \Delta t]$$
 
-During the sliding-window Bundle Adjustment (BA), the solver actively minimizes both the visual reprojection errors and the IMU pre-integration errors simultaneously. If the camera physically sags by $0.5\text{ mm}$ due to heat, the non-linear least-squares solver updates the extrinsic state automatically during runtime.
+During the sliding-window Bundle Adjustment (BA), the solver actively minimizes both the visual reprojection errors and the IMU pre-integration errors simultaneously. If the camera physically sags by $0.5\text{ mm}$ due to heat, a solver with the extrinsics in its state can follow the change at runtime, as far as the motion makes them observable. Not every framework does this: ORB-SLAM3, for example, takes the camera-IMU extrinsics from the calibration file and keeps them fixed.
 
 ---
 
