@@ -46,7 +46,8 @@ struct VioConfig {
     /// A static window measures tilt and horizontal bias only as one sum, so
     /// the seed's P₀ correlates them (σ_tilt ≈ σ_ba / g) and the filter learns
     /// the bias as the platform rotates. 0.2 puts EuRoC's largest ground-truth
-    /// bias (V1_01, 0.55 m/s²) inside 3σ. 0 restores the isotropic P₀.
+    /// bias (V1_01, 0.55 m/s²) inside 3σ. 0 restores the isotropic P₀
+    /// of a static seed; the joint dynamic fit then keeps its own prior (0.2).
     double accel_bias_prior_sigma = 0.2;
     /// Visual measurement σ in normalized image coordinates — the MSCKF camera
     /// update's R. The default is 1 px at EuRoC's focal length (458 px); the

@@ -15,6 +15,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -41,7 +42,8 @@ struct Setup {
     T outliers = 0.0;  ///< share of the tracks that slip by 20 px halfway
     bool imu_noise = false;
     T speed = 1.0;  ///< of the start, m/s; 0 with accel = 0 is a rest
-    T accel = 1.0;  ///< scales the acceleration
+    T accel = 1.0;  ///< scales the acceleration and the turning
+    T depth = 1.0;  ///< scales the landmarks' depth
     Vec3 bg{{-0.002, 0.021, 0.078}};
     Vec3 ba{{-0.02, 0.13, 0.07}};
     std::uint64_t seed = 1;
@@ -65,7 +67,7 @@ Window window(const Setup& s) {
     Vec3 p{}, v = Vec3{{0.8, 0.5, 0.33}} * s.speed;
     std::vector<Vec3> X;
     for (int i = 0; i < 150; ++i) {
-        const T z = 2.0 * std::pow(4.0, u01(rng));
+        const T z = s.depth * 2.0 * std::pow(4.0, u01(rng));
         X.push_back(R * Vec3{{(u01(rng) - 0.5) * 1.4 * z, (u01(rng) - 0.5) * 1.0 * z, z}});
     }
     std::vector<char> slips(X.size(), 0);
@@ -241,15 +243,75 @@ TEST_CASE("joint init: slipped tracks are dropped", "[sdk][sfm][joint-init]") {
     REQUIRE(ld::norm(body_velocity(r) - w.v_body) < 0.1);
 }
 
-TEST_CASE("joint init: a window at rest is declined for lack of parallax", "[sdk][sfm][joint-init]") {
-    Setup s;
-    s.noise_px = 0.5;
-    s.imu_noise = true;
-    s.speed = 0.0;
-    s.accel = 0.0;
-    const auto r = fit(window(s), s.noise_px);
-    REQUIRE_FALSE(r.success);
-    REQUIRE(r.status == sfm::JointInitStatus::NoParallax);
+TEST_CASE("joint init: a window at rest is declined", "[sdk][sfm][joint-init]") {
+    // Which check declines it depends on the noise drawn, and that on the standard
+    // library: no parallax, or no convergence, with depths that nothing measures.
+    for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+        Setup s;
+        s.noise_px = 0.5;
+        s.imu_noise = true;
+        s.speed = 0.0;
+        s.accel = 0.0;
+        s.seed = seed;
+        const auto r = fit(window(s), s.noise_px);
+        CAPTURE(seed, static_cast<int>(r.status));
+        REQUIRE_FALSE(r.success);
+    }
+}
+
+TEST_CASE("joint init: a window at constant velocity is declined", "[sdk][sfm][joint-init]") {
+    // Without acceleration nothing measures the scale: twice the speed past a scene
+    // twice as deep gives the same images and the same IMU. Here the scene is four
+    // times as deep as the fit's first guess, so an accepted speed would be a
+    // quarter of the true one.
+    for (std::uint64_t seed = 1; seed <= 10; ++seed) {
+        Setup s;
+        s.noise_px = 0.5;
+        s.imu_noise = true;
+        s.speed = 0.8;
+        s.accel = 0.0;
+        s.depth = 4.0;
+        s.seed = seed;
+        const auto r = fit(window(s), s.noise_px);
+        CAPTURE(seed, static_cast<int>(r.status), r.velocity_sigma, r.scale_sigma);
+        REQUIRE_FALSE(r.success);
+    }
+    // The control: a slow start that does accelerate measures it.
+    for (std::uint64_t seed = 1; seed <= 5; ++seed) {
+        Setup s;
+        s.noise_px = 0.5;
+        s.imu_noise = true;
+        s.speed = 0.3;
+        s.accel = 0.3;
+        s.seed = seed;
+        const auto w = window(s);
+        const auto r = fit(w, s.noise_px);
+        CAPTURE(seed, static_cast<int>(r.status), r.velocity_sigma, r.scale_sigma);
+        REQUIRE(r.success);
+        REQUIRE(ld::norm(body_velocity(r) - w.v_body) < 0.15);
+    }
+}
+
+TEST_CASE("joint init: a landmark that cannot be eliminated stops the step", "[sdk][sfm][joint-init]") {
+    using P = sfm::detail::JointInitProblem<T>;
+    P prob{{}, {}, {}, {}};
+    prob.tracks.resize(1);
+    typename P::Normal n;
+    n.Hp.assign(1, {});
+    n.gp.assign(1, Vec3{});
+    n.C.assign(1, {});
+    for (std::size_t i = 0; i < 12; ++i)
+        n.H(i, i) = 2.0;
+    n.C[0][2] = 1.0;  // the first state entry is coupled to the landmark's depth
+    bs::DynMat<T> A, b;
+    std::vector<std::array<T, 9>> Hi;
+    // Its direction is known 1e12 times better than its depth: still eliminated.
+    n.Hp[0] = {3e12, 0.0, 0.0, 0.0, 3e12, 0.0, 0.0, 0.0, 1.0};
+    REQUIRE(prob.reduce(n, 0.0, A, b, Hi));
+    REQUIRE_THAT(A(0, 0), Catch::Matchers::WithinAbs(1.0, 1e-12));
+    // Singular: left in, it would count as known exactly.
+    n.Hp[0] = {1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 1.0};
+    REQUIRE_FALSE(prob.reduce(n, 0.0, A, b, Hi));
 }
 
 TEST_CASE("joint init: a window that does not determine the velocity is declined", "[sdk][sfm][joint-init]") {

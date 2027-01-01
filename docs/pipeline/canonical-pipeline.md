@@ -237,7 +237,7 @@ directions.
 **cortex.** Static and gravity-aligned starts: `imu_init.hpp` (`try_static`, `try_gravity_align`).
 A moving start since #628: `sfm/joint_init.hpp`, one maximum-likelihood fit of the tracks and the IMU
 over 0.94 s, which has no scale unknown, seeds `P` with its own covariance and declines a window that
-leaves the velocity σ above 0.1 m/s. It replaces the linear system above, whose scale is biased toward
+leaves the body-frame velocity σ above 0.1 m/s or the scale undetermined. It replaces the linear system above, whose scale is biased toward
 zero by the noise in the SfM positions ([S1](stages/s1-initialization.mdx)). That two-step path is
 kept behind `VioConfig::joint_dynamic_init = false`: `try_dynamic`, with the SfM bootstrap in
 `sfm/two_view.hpp`, `sfm/pnp.hpp`, `sfm/init_window.hpp`, refined by `sfm/bundle_adjust.hpp`. The

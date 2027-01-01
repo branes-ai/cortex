@@ -539,6 +539,21 @@ make_taps(const Args& args, std::string source, const branes::math::cameras::Pin
     return t;
 }
 
+/// The S1 fixture records the two-step dynamic init's window, which the joint fit
+/// does not have. A run that names S1 to record it takes the two-step path. One
+/// that records every stage keeps the filter it was asked for, and says so.
+void match_init_to_capture(const Args& args, const Recorder* rec, VioConfig& cfg) {
+    if (rec == nullptr || !cfg.joint_dynamic_init || !rec->wants(msckf::TapStage::S1_initialization))
+        return;
+    if (args.capture.stages.empty()) {
+        std::cout << "  S1 capture      : a dynamic start is not recorded; name the stage (--capture-stages "
+                     "S1_initialization) or --set joint=0\n";
+        return;
+    }
+    std::cout << "  S1 capture records the two-step dynamic init; running with joint=0\n";
+    cfg.joint_dynamic_init = false;
+}
+
 /// Print the observability ledger (--observability-ledger) and, with --out, its per-frame CSV.
 void report_ledger(const RunTaps& taps, const Args& args) {
     if (!taps.ledger)
@@ -1528,12 +1543,7 @@ int main(int argc, char** argv) {
         const auto& rec = taps->recorder;
         VioConfig cfg = config_of(args);
         cfg.prefer_dynamic_init = args.prefer_dynamic;
-        if (std::find(args.capture.stages.begin(), args.capture.stages.end(), "S1_initialization") !=
-                args.capture.stages.end() &&
-            cfg.joint_dynamic_init) {
-            std::cout << "  S1 capture records the two-step dynamic init; running with joint=0\n";
-            cfg.joint_dynamic_init = false;
-        }
+        match_init_to_capture(args, rec.get(), cfg);
         const bool ok = args.invariant
                             ? run_euroc_invariant(args, cfg, r, &stream)
                             : with_msckf_types(args, [&]<class C, class S>() {
@@ -1575,7 +1585,7 @@ int main(int argc, char** argv) {
     }
 
     const ev::SyntheticData<T> world = ev::generate_world<T>(robot_preset(args.robot));
-    const VioConfig cfg = config_of(args);
+    VioConfig cfg = config_of(args);
     std::cout << "synthetic world: " << world.imu.size() << " IMU, " << world.frames.size()
               << " frames, robot=" << args.robot;
     if (!args.invariant)
@@ -1614,6 +1624,7 @@ int main(int argc, char** argv) {
         src << "synthetic_world (robot=" << args.robot << ", noise x" << args.noise << ", seed 0xC0FFEE)";
         const auto taps = args.invariant ? std::make_unique<RunTaps>() : make_taps(args, src.str(), world.camera);
         const auto& rec = taps->recorder;
+        match_init_to_capture(args, rec.get(), cfg);
         const RunResult r =
             args.invariant ? run_synthetic_invariant(
                                  world, cfg, args.noise, 0xC0FFEE, args, &traj, &stream, args.video ? &frames : nullptr)

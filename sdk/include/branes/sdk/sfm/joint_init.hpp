@@ -59,14 +59,18 @@ struct JointInitOptions {
     T track_sigma = T{1} / T{460};           ///< track noise per image coordinate, normalized units
     const msckf::PixelNoise<T>* noise = {};  ///< the noise's shape through the lens; null = isotropic
     T gravity = T{981} / T{100};
-    T gyro_noise_density = T{0};       ///< rad/s/√Hz, for the covariance at the window's end
-    T accel_noise_density = T{0};      ///< m/s²/√Hz
-    T gyro_bias_sigma = T(0.1);        ///< prior on b_g about zero (the filter's own)
-    T accel_bias_sigma = T(0.2);       ///< prior on b_a about zero (VioConfig::accel_bias_prior_sigma)
-    T yaw_sigma = T(0.1);              ///< yaw is a gauge: this is only what the seed claims about it
-    T velocity_sigma = T{10};          ///< weak prior on v₀, so a window without motion stays solvable
-    T inverse_depth = T(0.3);          ///< every landmark starts here (1/m)
-    T inverse_depth_sigma = T{1};      ///< and is held to it this weakly
+    T gyro_noise_density = T{0};   ///< rad/s/√Hz, for the covariance at the window's end
+    T accel_noise_density = T{0};  ///< m/s²/√Hz
+    T gyro_bias_sigma = T(0.1);    ///< prior on b_g about zero (the filter's own)
+    T accel_bias_sigma = T(0.2);   ///< prior on b_a about zero (VioConfig::accel_bias_prior_sigma)
+    T yaw_sigma = T(0.1);          ///< yaw is a gauge: this is only what the seed claims about it
+    T velocity_sigma = T{10};      ///< weak prior on v₀, so a window without motion stays solvable
+    T inverse_depth = T(0.3);      ///< every landmark starts here (1/m)
+    /// How weakly they are held to it, all of them together. One σ per landmark
+    /// would count a guess at the scene's depth once per track, and a window at
+    /// constant velocity, where nothing measures the scale, would pass for one
+    /// that knows its speed.
+    T inverse_depth_sigma = T{1};
     T huber = T{3};                    ///< whitened residual above which an observation counts linearly
     std::size_t min_views = 3;         ///< tracks seen in fewer frames are not used
     std::size_t min_tracks = 15;       ///< fewer than this: declined
@@ -74,6 +78,11 @@ struct JointInitOptions {
     /// Accept only if the velocity at the window's end is known to this σ along
     /// its worst axis (m/s). It is the σ a fresh filter state claims.
     T max_velocity_sigma = T(0.1);
+    /// Accept only if the window's displacement is known to this share of its
+    /// length, that is, three σ away from zero. A window whose scale nothing
+    /// measures can shrink the whole motion to nearly nothing, and a σ in m/s
+    /// shrinks with it (#628).
+    T max_scale_sigma = T{1} / T{3};
     /// Accept only if the translation moved a landmark at the median depth by
     /// this many track σ. Below it the images do not tell a resting platform
     /// from one moving past a distant scene.
@@ -92,6 +101,7 @@ enum class JointInitStatus : int {
     PoorFit = 4,            ///< max_reduced_chi2
     NoParallax = 5,         ///< min_parallax_sigmas
     VelocityUncertain = 6,  ///< max_velocity_sigma
+    ScaleUncertain = 7,     ///< max_scale_sigma
 };
 
 /// The state at the window's last frame, in a world with gravity along −z and
@@ -110,6 +120,7 @@ struct JointInitResult {
     T velocity_sigma = T{0};   ///< along the worst axis
     T reduced_chi2 = T{0};     ///< of the kept observations
     T parallax_sigmas = T{0};  ///< see JointInitOptions::min_parallax_sigmas
+    T scale_sigma = T{0};      ///< σ of the displacement along itself ÷ its length
     Vec3<T> displacement{};    ///< IMU position at the last frame minus the first
     std::size_t tracks = 0;    ///< landmarks used
     std::size_t rejected = 0;  ///< observations dropped as outliers
@@ -159,7 +170,6 @@ struct JointInitProblem {
     msckf::CameraExtrinsics<T> extr;
     JointInitOptions<T> opt;
     std::vector<Track> tracks;
-    SO3 R_ref{};  ///< the yaw gauge's reference
 
     [[nodiscard]] std::vector<Pose> trajectory(const State& s) const {
         std::vector<Pose> out(frames.size());
@@ -252,6 +262,10 @@ struct JointInitProblem {
     /// The cost at `s`, and with `n` the normal equations there.
     [[nodiscard]] T cost(const State& s, const std::vector<Pose>& poses, Normal* n) const {
         T c = T{0};
+        std::size_t used = 0;
+        for (const Track& t : tracks)
+            used += t.on ? 1 : 0;
+        const T depth_weight = T{1} / (opt.inverse_depth_sigma * ld::sqrt_(static_cast<T>(used > 0 ? used : 1)));
         for (std::size_t p = 0; p < tracks.size(); ++p) {
             if (!tracks[p].on)
                 continue;
@@ -283,7 +297,7 @@ struct JointInitProblem {
                     n->gp[p][i] += w * (Q[i] * r[0] + Q[3 + i] * r[1]);
                 }
             }
-            const T iw = T{1} / opt.inverse_depth_sigma;
+            const T iw = depth_weight;
             const T d = (s.pts[p].rho - opt.inverse_depth) * iw;
             c += d * d;
             if (n) {
@@ -304,16 +318,15 @@ struct JointInitProblem {
         prior(3, s.v0, opt.velocity_sigma);
         prior(6, s.bg, opt.gyro_bias_sigma);
         prior(9, s.ba, opt.accel_bias_sigma);
-        const V u = s.R0.inverse() * V{{T{0}, T{0}, T{1}}};
-        const T iw = T{1} / opt.yaw_sigma;
-        const T yaw = ld::dot((R_ref.inverse() * s.R0).log(), u) * iw;
-        c += yaw * yaw;
-        if (n)
-            for (std::size_t i = 0; i < 3; ++i) {
+        // Yaw is a gauge: the cost does not depend on it, so it gets a weight that
+        // keeps the system regular and no residual of its own.
+        if (n) {
+            const V u = s.R0.inverse() * V{{T{0}, T{0}, T{1}}};
+            const T iw = T{1} / opt.yaw_sigma;
+            for (std::size_t i = 0; i < 3; ++i)
                 for (std::size_t j = 0; j < 3; ++j)
                     n->H(i, j) += u[i] * u[j] * iw * iw;
-                n->g(i, 0) += yaw * u[i] * iw;
-            }
+        }
         return c;
     }
 
@@ -326,8 +339,9 @@ struct JointInitProblem {
         return n;
     }
 
-    /// Eliminate the landmarks, with Marquardt damping `lambda`.
-    void reduce(
+    /// Eliminate the landmarks, with Marquardt damping `lambda`. False if one of
+    /// them cannot be: left in, it would count as known exactly.
+    [[nodiscard]] bool reduce(
         const Normal& n, T lambda, msckf::DynMat<T>& A, msckf::DynMat<T>& b, std::vector<std::array<T, 9>>& Hi) const {
         A = n.H;
         b = n.g;
@@ -340,10 +354,24 @@ struct JointInitProblem {
             auto h = n.Hp[p];
             for (std::size_t i = 0; i < 3; ++i)
                 h[i * 4] += lambda * h[i * 4];
-            if (!inverse3<T>(h, Hi[p])) {
-                Hi[p] = {};
-                continue;
+            if (!(h[0] > T{0}) && !(h[4] > T{0}))
+                continue;  // every view is behind the camera: it adds nothing to A
+            // Scaled to a unit diagonal first: a far landmark's depth is known many
+            // orders of magnitude less well than its direction.
+            std::array<T, 3> d{};
+            for (std::size_t i = 0; i < 3; ++i) {
+                if (!(h[i * 4] > T{0}))
+                    return false;
+                d[i] = T{1} / ld::sqrt_(h[i * 4]);
             }
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    h[i * 3 + j] *= d[i] * d[j];
+            if (!inverse3<T>(h, Hi[p]))
+                return false;
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    Hi[p][i * 3 + j] *= d[i] * d[j];
             std::array<T, 36> W{};
             for (std::size_t i = 0; i < kDim; ++i)
                 for (std::size_t j = 0; j < 3; ++j)
@@ -357,6 +385,7 @@ struct JointInitProblem {
                     b(i, 0) -= W[i * 3 + k] * n.gp[p][k];
             }
         }
+        return true;
     }
 
     /// Levenberg–Marquardt from `s`, in place. False if the first system is singular.
@@ -370,8 +399,7 @@ struct JointInitProblem {
             for (int attempt = 0; attempt < 12 && !stepped; ++attempt) {
                 msckf::DynMat<T> A, b, L;
                 std::vector<std::array<T, 9>> Hi;
-                reduce(n, lambda, A, b, Hi);
-                if (!msckf::cholesky(A, L)) {
+                if (!reduce(n, lambda, A, b, Hi) || !msckf::cholesky(A, L)) {
                     lambda *= T{10};
                     continue;
                 }
@@ -437,7 +465,7 @@ template <math::Scalar T>
     if (frames.size() < 3 || !(opt.track_sigma > T{0}))
         return out;
 
-    P prob{frames, extr, opt, {}, {}};
+    P prob{frames, extr, opt, {}};
     std::vector<std::pair<std::uint64_t, typename P::Track>> found;
     for (std::size_t f = 0; f < frames.size(); ++f) {
         if (frames[f].ids.size() != frames[f].obs.size() || (f > 0 && frames[f].imu.empty()))
@@ -489,7 +517,6 @@ template <math::Scalar T>
             s.R0 = SO3::exp(axis * (ld::atan2_(sn, cs) / sn));
         else if (cs < T{0})
             s.R0 = SO3::exp(Vec3<T>{{ld::atan2_(T{0}, T{-1}), T{0}, T{0}}});
-        prob.R_ref = s.R0;
     }
 
     if (!prob.solve(s, out.iterations))
@@ -557,11 +584,14 @@ template <math::Scalar T>
     }
     out.parallax_sigmas = moved * rho[rho.size() / 2] / opt.track_sigma;
 
-    // The covariance at the window's start, then at its end.
+    // The covariance at the window's start, then at its end. It is what the
+    // measurements say: the guess at the landmarks' depth is as good as left out
+    // (a trace of it keeps a landmark without parallax regular). With it in, a
+    // window at constant velocity, whose scale nothing measures, would look known.
+    prob.opt.inverse_depth_sigma = opt.inverse_depth_sigma * T{100};
     msckf::DynMat<T> A, b, L;
     std::vector<std::array<T, 9>> Hi;
-    prob.reduce(prob.normal(s, poses), T{0}, A, b, Hi);
-    if (!msckf::cholesky(A, L))
+    if (!prob.reduce(prob.normal(s, poses), T{0}, A, b, Hi) || !msckf::cholesky(A, L))
         return out;
     const auto S0 = msckf::cholesky_solve(L, msckf::DynMat<T>::identity(kDim));
     ImuPreintegrator<T> q(s.bg, s.ba);
@@ -616,6 +646,17 @@ template <math::Scalar T>
     out.gyro_bias = s.bg;
     out.accel_bias = s.ba;
     out.displacement = poses.back().p - poses.front().p;
+    {
+        const auto& Jp = poses.back().J;  // the first frame is the origin, so ∂p_end/∂x is the displacement's
+        msckf::DynMat<T> D(1, kDim);
+        for (std::size_t k = 0; k < kDim; ++k)
+            for (std::size_t i = 0; i < 3; ++i)
+                D(0, k) += out.displacement[i] * Jp[(3 + i) * kDim + k];
+        const T d2 = ld::dot(out.displacement, out.displacement);
+        const T var = msckf::mul(msckf::mul(D, S0), msckf::transpose(D))(0, 0);
+        if (d2 > T{0} && var > T{0})
+            out.scale_sigma = ld::sqrt_(var) / d2;
+    }
     // The velocity's σ along its worst axis, in the body frame: seen from there
     // it does not depend on yaw, whose σ is the gauge's.
     const Vec3<T> vb = out.R_world_imu.inverse() * out.velocity;
@@ -645,6 +686,8 @@ template <math::Scalar T>
         out.status = JointInitStatus::NoParallax;
     else if (!(worst > T{0}) || !(out.velocity_sigma <= opt.max_velocity_sigma))
         out.status = JointInitStatus::VelocityUncertain;
+    else if (!(out.scale_sigma > T{0}) || !(out.scale_sigma <= opt.max_scale_sigma))
+        out.status = JointInitStatus::ScaleUncertain;
     else {
         out.status = JointInitStatus::Ok;
         out.success = true;
