@@ -16,6 +16,8 @@ A sliding-window filter over IMU poses: the IMU propagates a 15-state nav error 
 - **mourikis2007** — A. I. Mourikis and S. I. Roumeliotis, "A Multi-State Constraint Kalman Filter for Vision-aided Inertial Navigation", ICRA 2007.
 - **li2013** — M. Li and A. I. Mourikis, "High-precision, consistent EKF-based visual-inertial odometry", IJRR 32(6), 2013 (MSCKF 2.0, first-estimates Jacobians).
 - **geneva2020** — P. Geneva, K. Eckenhoff, W. Lee, Y. Yang and G. Huang, "OpenVINS: A Research Platform for Visual-Inertial Estimation", ICRA 2020.
+- **dongsi2012** — T.-C. Dong-Si and A. I. Mourikis, "Estimator initialization in vision-aided inertial navigation with unknown camera-IMU calibration", IROS 2012.
+- **martinelli2014** — A. Martinelli, "Closed-form solution of visual-inertial structure from motion", IJCV 106(2), 2014.
 - **huang2010** — G. P. Huang, A. I. Mourikis and S. I. Roumeliotis, "Observability-based Rules for Designing Consistent EKF SLAM Estimators", IJRR 29(5), 2010.
 
 ## Transformations
@@ -26,7 +28,7 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 |---|---|---|---|---|---|---|---|
 | S0 | **sensor_model** | pixel → normalized image point (undistort, unproject) | ImageFrame, CameraCalib → NormalizedObs | geneva2020, camera models | implemented | `sdk/include/branes/sdk/msckf/stages/s0_sensor_model.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S0 bench: every fixture passes in every type…” |
 | S4 | **track** | image → feature tracks (FAST + KLT), and the tracks that ended | NormalizedObs, TrackDB → TrackDB | geneva2020, visual tracking | implemented | `sdk/include/branes/sdk/msckf/stages/s4_frontend.hpp` | `tests/tools/stage_bench_s4_s5.cpp` “S4 bench: every fixture passes for every variant…” |
-| S1a | **initialize** | an IMU window at rest (static), or a moving window of frames (dynamic VI alignment) → the nav seed | ImuSample, TrackDB → NavSeed | geneva2020, initialization | implemented | `sdk/include/branes/sdk/imu_init.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S1 bench: static paths pass every fixture…” |
+| S1a | **initialize** | an IMU window at rest (static), or a moving window of frames and IMU (one maximum-likelihood fit) → the nav seed | ImuSample, TrackDB → NavSeed | geneva2020, initialization | implemented | `sdk/include/branes/sdk/imu_init.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S1 bench: static paths pass every fixture…” |
 | S1b | **seed_state** | the nav seed → a fresh filter state, its mean and its prior P₀ in the filter's error convention | NavSeed → FilterState | geneva2020, initialization | implemented | `sdk/include/branes/sdk/msckf/stages/s1_initialization.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S1 bench: static paths pass every fixture…” |
 | S2 | **propagate** | one IMU interval (the samples at both of its ends) → the propagated mean, P ← Φ P Φᵀ + Q_d | FilterState, ImuSample → FilterState | li2013, §III, the IMU model; Φ at first estimates | implemented | `sdk/include/branes/sdk/msckf/stages/s2_propagation.hpp` | `tests/tools/stage_bench_s2_s3.cpp` “S2 bench: every fixture passes for every variant…” |
 | S3 | **augment** | the state → the state plus a clone of the pose at the image time, P′ = G P Gᵀ | FilterState → FilterState | mourikis2007, §III-B, stochastic cloning | implemented | `sdk/include/branes/sdk/msckf/stages/s3_augmentation.hpp` | `tests/tools/stage_bench_s2_s3.cpp` “S3 bench: every fixture passes for every variant…” |
@@ -57,7 +59,11 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Post:* gravity-aligned attitude; the method is recorded
 - *Test:* `tests/sdk/imu_init.cpp` “static init recovers gravity…”
 - *Test:* `tests/sdk/msckf_dynamic_init.cpp` “the backend bootstraps a moving start via dynamic VI init…”
-- *Deviates from the paper:* the dynamic path is excitation-limited on EuRoC and has open SfM defects (#254, #499–#501)
+- *Test:* `tests/sdk/joint_init.cpp` “joint init: exact tracks and a biased IMU give the state back…”
+- *Test:* `tests/sdk/joint_init.cpp` “joint init: track noise does not shrink the scale, as it does in the two-step alignment…”
+- *Test:* `tests/sdk/joint_init.cpp` “joint init: the covariance covers the tilt and velocity error…”
+- *Decision — the dynamic method:* one maximum-likelihood fit of the tracks and the IMU over the window (sfm/joint_init.hpp, #628): the state at the window's start and both biases as the 12 unknowns (dongsi2012, martinelli2014), landmarks in inverse depth eliminated by the Schur complement over structure from motion, then a linear alignment with the preintegrated IMU for scale, velocities and gravity (to #628; VioConfig::joint_dynamic_init = false). the linear alignment takes the SfM positions as exact although they multiply the unknown scale, and noise in a regressor pulls its coefficient toward zero: at 1 px of track noise the scale came out at 0.23 of the true one (median, EuRoC trajectories), so the seed said nearly still on a moving platform. In the fit gravity is known and there is no scale unknown; the velocity error falls from 0.43 to 0.03 m/s (median)
+- *Decision — the length of the window:* 0.94 s, in seconds at any frame rate over any window of 10 frames or more that the fit's covariance passes, 20 frames. real tracks carry errors the noise model lacks, so over a short window the covariance passes seeds it should not: of 59 starts on EuRoC, windows from 10 frames on left 3 filters over 0.5 m/s off after 10 s, windows of 20 frames none. A count of frames waits 2 s at 10 Hz and is too short at 60 Hz
 
 **seed_state** (S1b, Seed the filter)
 
@@ -67,12 +73,13 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Test:* `tests/sdk/tilt_bias_prior.cpp` “S1 prior: P0 is the closed-form tilt-bias block about the seed's up…”
 - *Test:* `tests/sdk/tilt_bias_prior.cpp` “S1 prior: P0 covers a static seed's tilt and bias error (NEES 5)…”
 - *Test:* `tests/sdk/tilt_bias_prior.cpp` “MSCKF backend: a 0.5 m/s^2 accelerometer bias is learned once the motion rotates…”
+- *Test:* `tests/sdk/joint_init.cpp` “S1 seeds the filter with the joint fit's own covariance…”
 - *Decision — the attitude and accelerometer-bias blocks of P₀ on a static seed:* the block the window implies (#609): P_θθ = (σ_ba² + σ_f²)/g²·(I − ûûᵀ) + σ_ψ²ûûᵀ, P_θb = σ_ba²/g·[û]ₓ, P_bb = σ_ba²(I − ûûᵀ) + σ_∥²ûûᵀ (stages::s1_initialization::TiltBiasPrior) over isotropic σ = 0.1 on every core state, uncorrelated (to #609), a tilt σ of σ_ba/g without the correlation. the window measures f̄ = g·u + b_a once, so a seed that takes û from f̄ with b_a = 0 knows the tilt and the horizontal bias only as one sum, δθ⊥ = [û]ₓ(b_a + n̄)/g. The isotropic prior put 99% of that sum in tilt (0.1 rad of tilt is 1 m/s² of gravity, against 0.1 m/s² of bias), so the filter never learned EuRoC's bias and stayed tilted 2.4–2.6° on V1_01. Without the correlation the prior would claim the tilt and bias independent, which the seed is not
 - *Decision — σ_ba, the accelerometer-bias prior:* 0.2 m/s² per axis (VioConfig::accel_bias_prior_sigma) over 0.1 (the isotropic value to #609), a datasheet turn-on bias. EuRoC's ground-truth bias reaches 0.55 m/s² (V1_01 y) and is 0.09–0.20 elsewhere; 0.2 puts the largest inside 3σ. The tilt σ that follows is 0.2/g = 1.2°
 - *Decision — σ_f, the error of the window's mean specific force:* the larger of the sample scatter over √N and σ_a/√(window) over the white-noise model alone, zero. it bounds how well the window resolves the tilt–bias sum. EuRoC's rotor vibration gives 0.03–0.28 m/s² of per-sample scatter, far above the white-noise model's 0.028
 - *Decision — the prior of a gravity-aligned seed (the moving-start fallback):* the fresh state's isotropic σ = 0.1 over the static block with σ_f² adding the window's per-sample scatter and (\|f̄\| − g)², the static block with σ_f² adding (\|f̄\| − g)² only. measured on the gate's five MH_03 draws (four gravity-aligned): a moving window's mean force includes its mean acceleration, \|f̄\| − g = 2.6 m/s² there, so either block gives a 15–16° tilt σ, and the seed's zero velocity (σ 0.1 m/s) is then the wrong part. The first updates explain the velocity by tilt (2.4° → 12–19°), and three draws diverge per backend (3.9–5.2 km at 0.5 px seed 1) against one with the isotropic 5.7°. On the real MH_03 the block gained 0.500 → 0.452 m. The defect is the zero-velocity seed of a moving start
 - *Decision — the accelerometer bias along up at a static seed:* seeded from \|f̄\| − g, with σ_∥² = σ_f² + 0.026², half the spread of surface gravity over zero, with σ_ba (to #609). with g known the window measures the bias along up. On EuRoC \|f̄\| − 9.81 is −0.011 to −0.035 m/s² at each sequence's stillest early second against the ground truth's −0.024 to −0.058 along up: it halves that component's error, and the residual is within the gravity σ
-- *Decision — the prior of a dynamic (visual-inertial alignment) seed:* the fresh state's isotropic σ = 0.1, the alignment's bias estimate kept in the diagnostics, not seeded over the static block about the alignment's gravity direction, the alignment's bias estimate and its least-squares covariance (#609's scope). measured: the dynamic seed's tilt is accurate (0.14° on the gate's MH_04 draw that diverges, 1.0–1.4° on EuRoC MH_01/MH_02, inside the isotropic 5.7°), and its tilt comes from the alignment, not from the accelerometer mean, so the static correlation does not apply. The alignment's solve is unweighted with a regularized bias, so H⁻¹ is not a covariance. The MH_04 gate divergence is the seeded velocity (0.05 m/s against the truth's 0.42), not the tilt
+- *Decision — the prior of a dynamic seed:* the joint fit's own covariance of (δθ, δv, δb_g, δb_a) at the window's last frame, with the IMU noise over the window added (#628); position and yaw keep σ = 0.1, they are gauges over the fresh state's isotropic σ = 0.1 (to #628), the isotropic prior with a wider velocity σ (0.3, 0.5, 1 m/s), the fit's covariance with a 0.05 m/s floor on the velocity σ. the two-step alignment had no usable covariance: its solve is unweighted and its velocity error (0.43 m/s median on EuRoC trajectories at 1 px) was far outside 0.1. A wider velocity σ moved the gate's MH_04 divergence to MH_01. The fit's covariance holds on ideal tracks (1 of 252 starts beyond 3σ); on real tracks the velocity error is typically 2–3 times the claimed σ, and a floor of 0.05 m/s made no clear difference over 59 starts
 - *Deviates from the paper:* the S1 bench seeds the mean with the isotropic P₀: its windows carry no duration for the #609 prior, which tests/sdk/tilt_bias_prior.cpp checks
 
 **propagate** (S2, IMU propagation)
@@ -120,8 +127,10 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 **zero_velocity** (S8, Zero-velocity update)
 
 - *Pre:* both the IMU and the image tests say rest
-- *Post:* never fires while moving faster than 0.05 m/s on EuRoC (a measurement, not a guarantee)
+- *Post:* never fires while moving faster than 0.05 m/s on EuRoC (a measurement, not a guarantee); no information gained along yaw or position
 - *Test:* `tests/sdk/zero_velocity.cpp` “S8 pseudo-measurements pull v to zero…”
+- *Test:* `tests/sdk/zero_velocity.cpp` “S8 adds no information about yaw or position…”
+- *Decision — the frame of v = 0:* the body frame (#628): h = Rᵀv, r = −R̂ᵀv̂, H_θ = [R_fᵀv_f]×, H_v = R_fᵀ, the Jacobian at the first estimate (li2013) over the world frame: r = −v̂, H_v = I (#600 to #628), the body frame, with the covariance then carried over to the corrected estimate. the world velocity turns with the gauge, so at v̂ ≠ 0 the world-frame H is ẑ × v̂ along yaw, not zero, and each update adds \|ẑ × v̂\|²/σ² of yaw information that nothing measured. On EuRoC MH_02 the filter turned 11° while the drone rested. The body velocity does not depend on yaw. Carrying the covariance over counts that change twice with first-estimates propagation and left MH_01 at 3° instead of 1°
 
 **slam_update** (S7, SLAM-feature update)
 
@@ -191,12 +200,12 @@ on image (20 Hz):
 | NIS ≈ dim(measurement) per update | `tests/sdk/consistency.cpp` “NEES/NIS flag over- and under-confidence…” | unknown |
 | innovations zero-mean and white | `tests/sdk/innovation_whiteness.cpp` “i.i.d. N(0,1) innovations read as zero-mean and white…” | unknown |
 | no information gained along global yaw and translation (the 4-D unobservable space) | `tests/tools/observability_ledger.cpp` “Observability ledger: on the synthetic world the leak is yaw…” | holds — the yaw leak (#480) is closed by first-estimates Jacobians (#606): V1_01 1.9e11 → 3.3e-10 rad⁻² |
-| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | failing — median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.13× vs 0.27×; 0.09× vs 0.25×), passes 3 (0.815) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 0.90× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 1.11° vs 1.07° |
+| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | holds — median NIS 1.01: passes 1 (0 of 66 diverge, #628), passes 2 (0.10× vs 0.23×; 0.07× vs 0.19×), passes 3 (1.000) |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 0.97° vs 1.07° |
 
 ## Gap report
 
-What `pipeline_graph.py gaps` reports for this spec (15 items):
+What `pipeline_graph.py gaps` reports for this spec (13 items):
 
 - edge 'ImageFrame': no validator for "t increasing and inside the IMU span"
 - edge 'ImageFrame': no validator for "the image matches the calibration's resolution"
@@ -204,12 +213,10 @@ What `pipeline_graph.py gaps` reports for this spec (15 items):
 - edge 'TrackDB': no validator for "every observation's clone time is a live clone, or the observation is purged"
 - edge 'FilterState': no validator for "the layout and the error convention agree with every node's Jacobians"
 - edge 'FilterState': deviates from the paper: error convention R = R̂·Exp(δθ) (body-frame right perturbation); OpenVINS uses a left quaternion error. Legitimate if consistent everywhere.
-- node 'initialize': deviates from the paper: the dynamic path is excitation-limited on EuRoC and has open SfM defects (#254, #499–#501)
 - node 'seed_state': deviates from the paper: the S1 bench seeds the mean with the isotropic P₀: its windows carry no duration for the #609 prior, which tests/sdk/tilt_bias_prior.cpp checks
 - node 'msckf_update': deviates from the paper: S6c compression is the identity (one feature per update leaves 2m − 3 rows)
 - node 'slam_update': deviates from the paper: global 3-parameter positions only; no anchored inverse depth
 - node 'online_calib' (S10): partially implemented
 - node 'online_calib': deviates from the paper: extrinsics only (VioConfig::estimate_extrinsics, off by default); no intrinsics; no time offset (#332)
 - system invariant 'nees': failing — the body-frame filter is over-confident on EuRoC (#212, #605)
-- system invariant 'consistency_gate': failing — median NIS 1.01: fails 1 (1 of 66: MH_04, 1 px, a moving start's velocity seed), passes 2 (0.13× vs 0.27×; 0.09× vs 0.25×), passes 3 (0.815)
-- system invariant 'accuracy': failing — ATE median 0.90× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 1.11° vs 1.07°
+- system invariant 'accuracy': failing — ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 0.97° vs 1.07°

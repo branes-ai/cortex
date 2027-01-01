@@ -18,6 +18,8 @@ A **delta** on [OpenVINS MSCKF](openvins-msckf.mdx): it changes the nodes and da
 - **mourikis2007** — A. I. Mourikis and S. I. Roumeliotis, "A Multi-State Constraint Kalman Filter for Vision-aided Inertial Navigation", ICRA 2007.
 - **li2013** — M. Li and A. I. Mourikis, "High-precision, consistent EKF-based visual-inertial odometry", IJRR 32(6), 2013 (MSCKF 2.0, first-estimates Jacobians).
 - **geneva2020** — P. Geneva, K. Eckenhoff, W. Lee, Y. Yang and G. Huang, "OpenVINS: A Research Platform for Visual-Inertial Estimation", ICRA 2020.
+- **dongsi2012** — T.-C. Dong-Si and A. I. Mourikis, "Estimator initialization in vision-aided inertial navigation with unknown camera-IMU calibration", IROS 2012.
+- **martinelli2014** — A. Martinelli, "Closed-form solution of visual-inertial structure from motion", IJCV 106(2), 2014.
 - **huang2010** — G. P. Huang, A. I. Mourikis and S. I. Roumeliotis, "Observability-based Rules for Designing Consistent EKF SLAM Estimators", IJRR 29(5), 2010.
 - **barrau2017** — A. Barrau and S. Bonnabel, "The Invariant Extended Kalman Filter as a Stable Observer", IEEE TAC 62(4), 2017.
 - **hartley2020** — R. Hartley, M. Ghaffari, R. M. Eustice and J. W. Grizzle, "Contact-aided invariant extended Kalman filtering for robot state estimation", IJRR 39(4), 2020 (the right-invariant IMU error dynamics on SE₂(3)).
@@ -30,7 +32,7 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 |---|---|---|---|---|---|---|---|
 | S0 | **sensor_model** | pixel → normalized image point (undistort, unproject) | ImageFrame, CameraCalib → NormalizedObs | geneva2020, camera models | implemented | `sdk/include/branes/sdk/msckf/stages/s0_sensor_model.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S0 bench: every fixture passes in every type…” |
 | S4 | **track** | image → feature tracks (FAST + KLT), and the tracks that ended | NormalizedObs, TrackDB → TrackDB | geneva2020, visual tracking | implemented | `sdk/include/branes/sdk/msckf/stages/s4_frontend.hpp` | `tests/tools/stage_bench_s4_s5.cpp` “S4 bench: every fixture passes for every variant…” |
-| S1a | **initialize** | an IMU window at rest (static), or a moving window of frames (dynamic VI alignment) → the nav seed | ImuSample, TrackDB → NavSeed | geneva2020, initialization | implemented | `sdk/include/branes/sdk/imu_init.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S1 bench: static paths pass every fixture…” |
+| S1a | **initialize** | an IMU window at rest (static), or a moving window of frames and IMU (one maximum-likelihood fit) → the nav seed | ImuSample, TrackDB → NavSeed | geneva2020, initialization | implemented | `sdk/include/branes/sdk/imu_init.hpp` | `tests/tools/stage_bench_s0_s1.cpp` “S1 bench: static paths pass every fixture…” |
 | S1b | **seed_state** | the seed's mean as it is (velocity included); the base's body-frame prior mapped into the right-invariant error, P₀ = J·P_body·Jᵀ with δθ_world = R̂·δθ_body, ν = δv + [v̂]×δθ_world, ρ = δp + [p̂]×δθ_world | NavSeed → FilterState | barrau2017, the invariant error | implemented | `tools/include/branes/tools/invariant_backend_adapter.hpp` | — |
 | S2 | **propagate** | one IMU interval (the samples at both of its ends) → the propagated SE₂(3) mean; P ← Φ P Φᵀ + L Lᵀ with Φ independent of the estimate | FilterState, ImuSample → FilterState | hartley2020, the right-invariant IMU error dynamics | implemented | `sdk/include/branes/sdk/msckf/invariant_propagator.hpp` | `tests/tools/stage_bench_s2_s3.cpp` “S2 bench: the invariant error maps the body-frame gauge…” |
 | S3 | **augment** | the state → the state plus a clone sharing the nav's δθ and ρ, P′ = G P Gᵀ | FilterState → FilterState | mourikis2007, §III-B, stochastic cloning, in the invariant error | implemented | `sdk/include/branes/sdk/msckf/msckf_invariant_backend.hpp` | — |
@@ -61,7 +63,11 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Post:* gravity-aligned attitude; the method is recorded
 - *Test:* `tests/sdk/imu_init.cpp` “static init recovers gravity…”
 - *Test:* `tests/sdk/msckf_dynamic_init.cpp` “the backend bootstraps a moving start via dynamic VI init…”
-- *Deviates from the paper:* the dynamic path is excitation-limited on EuRoC and has open SfM defects (#254, #499–#501)
+- *Test:* `tests/sdk/joint_init.cpp` “joint init: exact tracks and a biased IMU give the state back…”
+- *Test:* `tests/sdk/joint_init.cpp` “joint init: track noise does not shrink the scale, as it does in the two-step alignment…”
+- *Test:* `tests/sdk/joint_init.cpp` “joint init: the covariance covers the tilt and velocity error…”
+- *Decision — the dynamic method:* one maximum-likelihood fit of the tracks and the IMU over the window (sfm/joint_init.hpp, #628): the state at the window's start and both biases as the 12 unknowns (dongsi2012, martinelli2014), landmarks in inverse depth eliminated by the Schur complement over structure from motion, then a linear alignment with the preintegrated IMU for scale, velocities and gravity (to #628; VioConfig::joint_dynamic_init = false). the linear alignment takes the SfM positions as exact although they multiply the unknown scale, and noise in a regressor pulls its coefficient toward zero: at 1 px of track noise the scale came out at 0.23 of the true one (median, EuRoC trajectories), so the seed said nearly still on a moving platform. In the fit gravity is known and there is no scale unknown; the velocity error falls from 0.43 to 0.03 m/s (median)
+- *Decision — the length of the window:* 0.94 s, in seconds at any frame rate over any window of 10 frames or more that the fit's covariance passes, 20 frames. real tracks carry errors the noise model lacks, so over a short window the covariance passes seeds it should not: of 59 starts on EuRoC, windows from 10 frames on left 3 filters over 0.5 m/s off after 10 s, windows of 20 frames none. A count of frames waits 2 s at 10 Hz and is too short at 60 Hz
 
 **seed_state** (S1b, Seed the filter in the invariant error)
 
@@ -116,6 +122,7 @@ Each has the shape *(state, inputs, params) → (state′, diagnostics)*.
 - *Test:* `tests/sdk/invariant_zero_velocity.cpp` “invariant S8: the zero-velocity posterior matches the retraction's Jacobian…”
 - *Test:* `tests/sdk/invariant_zero_velocity.cpp` “invariant S8: the gyro-bias update is the additive Kalman update…”
 - *Test:* `tests/tools/invariant_backend_adapter.cpp` “invariant adapter: S8 holds a frame at rest out of the window…”
+- *Deviates from the paper:* v = 0 is posed in the world frame, so at v̂ ≠ 0 the update adds yaw information; the base poses it in the body frame since #628
 
 ## Data structures
 
@@ -166,8 +173,8 @@ on image (20 Hz):
 | NIS ≈ dim(measurement) per update | `sdk/include/branes/sdk/msckf/invariant_vio_backend.hpp` `nis_consistency` | failing — real KLT tracks: normalized NIS 0.1–0.5, under-confident (6.8–15.4 on the fast sequences before the front end's gates) |
 | innovations zero-mean and white | `sdk/include/branes/sdk/msckf/invariant_vio_backend.hpp` `innovation_whiteness` | unknown — reported since #608 |
 | no information gained along global yaw and translation (the 4-D unobservable space) | `tests/sdk/msckf_invariant_backend.cpp` “invariant backend: the marginalized joint update annihilates the 4-DoF gauge…” | holds |
-| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | failing — median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.34× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.828; MH_03 falls to 0.04–0.21) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.90×); rotation RPE 1.18° |
+| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | holds — median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.32× vs 0.52×; 0.21× vs 0.48×), passes 3 (0.856; what is lost is the rest update's, 1.00 without it) |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.18° |
 
 ## Changes from the base
 
@@ -184,22 +191,21 @@ on image (20 Hz):
 
 ## Gap report
 
-What `pipeline_graph.py gaps` reports for this spec (17 items):
+What `pipeline_graph.py gaps` reports for this spec (16 items):
 
 - edge 'ImageFrame': no validator for "t increasing and inside the IMU span"
 - edge 'ImageFrame': no validator for "the image matches the calibration's resolution"
 - edge 'NormalizedObs': no validator for "finite, and the ray is in front of the camera (z &gt; 0)"
 - edge 'TrackDB': no validator for "every observation's clone time is a live clone, or the observation is purged"
 - edge 'FilterState': no validator for "every Jacobian and retraction uses R = Exp(δθ)·R̂, v = Exp(δθ)·v̂ + ν, p = Exp(δθ)·p̂ + ρ"
-- node 'initialize': deviates from the paper: the dynamic path is excitation-limited on EuRoC and has open SfM defects (#254, #499–#501)
 - node 'seed_state': no stage bench
 - node 'augment': no stage bench
 - node 'triangulate': no stage bench
 - node 'msckf_update': no stage bench
 - node 'marginalize': no stage bench
 - node 'zero_velocity': no stage bench
+- node 'zero_velocity': deviates from the paper: v = 0 is posed in the world frame, so at v̂ ≠ 0 the update adds yaw information; the base poses it in the body frame since #628
 - node 'slam_update' (S7): not implemented
 - node 'online_calib' (S10): not implemented
 - system invariant 'nis': failing — real KLT tracks: normalized NIS 0.1–0.5, under-confident (6.8–15.4 on the fast sequences before the front end's gates)
-- system invariant 'consistency_gate': failing — median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.34× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.828; MH_03 falls to 0.04–0.21)
-- system invariant 'accuracy': failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.90×); rotation RPE 1.18°
+- system invariant 'accuracy': failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.18°

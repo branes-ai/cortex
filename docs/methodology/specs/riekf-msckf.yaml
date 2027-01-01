@@ -204,6 +204,8 @@ nodes:
       - {file: tests/sdk/invariant_zero_velocity.cpp, case: "invariant S8: the gyro-bias update is the additive Kalman update"}
       - {file: tests/tools/invariant_backend_adapter.cpp, case: "invariant adapter: S8 holds a frame at rest out of the window"}
     status: implemented
+    deviations:
+      - "v = 0 is posed in the world frame, so at v̂ ≠ 0 the update adds yaw information; the base poses it in the body frame since #628"
     note: "#608"
 
   - id: online_calib
@@ -275,10 +277,10 @@ system_invariants:
   - id: consistency_gate
     text: told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks)
     check: {file: scripts/euroc-consistency.sh}
-    status: failing
-    note: "median NIS 1.00: fails 1 (1 of 66: MH_04, 1 px, the same draw as the MSCKF), passes 2 (0.34× vs 0.53×; 0.21× vs 0.48×), passes 3 (0.828; MH_03 falls to 0.04–0.21)"
+    status: holds
+    note: "median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.32× vs 0.52×; 0.21× vs 0.48×), passes 3 (0.856; what is lost is the rest update's, 1.00 without it)"
   - id: accuracy
     text: 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences
     check: {file: scripts/euroc-baseline.sh}
     status: failing
-    note: "ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.90×); rotation RPE 1.18°"
+    note: "ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.18°"
