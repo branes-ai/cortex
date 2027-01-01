@@ -198,6 +198,8 @@ bool apply_override(branes::sdk::FrontendParams& fe, VioConfig& cfg, const std::
         cfg.max_clones = branes::tools::to_integer(key, v, 2);
     else if (key == "fej")
         cfg.first_estimate_jacobians = v != 0.0;
+    else if (key == "joint")
+        cfg.joint_dynamic_init = v != 0.0;
     else if (key == "zupt")
         cfg.zero_velocity_update = v != 0.0;
     else if (key == "distort_r")
@@ -1424,7 +1426,8 @@ int main(int argc, char** argv) {
                "  --detect-trackable-only    EuRoC front end: skip FAST corners in the KLT border band\n"
                "                             (#474; off by default)\n"
                "  --set K=V[,K=V...]         EuRoC: override a parameter by name: levels, window_half, fast,\n"
-               "                             features, min_dist, fb, ransac, clip, light, eq, clones, fej, slam, "
+               "                             features, min_dist, fb, ransac, clip, light, eq, clones, fej, joint, "
+               "slam, "
                "distort_r, "
                "zupt,\n"
                "                             after, min_parallax, calibrate,\n"
@@ -1525,6 +1528,12 @@ int main(int argc, char** argv) {
         const auto& rec = taps->recorder;
         VioConfig cfg = config_of(args);
         cfg.prefer_dynamic_init = args.prefer_dynamic;
+        if (std::find(args.capture.stages.begin(), args.capture.stages.end(), "S1_initialization") !=
+                args.capture.stages.end() &&
+            cfg.joint_dynamic_init) {
+            std::cout << "  S1 capture records the two-step dynamic init; running with joint=0\n";
+            cfg.joint_dynamic_init = false;
+        }
         const bool ok = args.invariant
                             ? run_euroc_invariant(args, cfg, r, &stream)
                             : with_msckf_types(args, [&]<class C, class S>() {

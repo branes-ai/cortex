@@ -8,6 +8,7 @@
 #include <branes/sdk/msckf_backend.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 #include <cstddef>
@@ -49,14 +50,17 @@ TEST_CASE("the backend bootstraps a moving start via dynamic VI init", "[sdk][ms
     cfg.max_clones = 8;
     // The identity pinhole's pixel is a normalized unit, so the default 1 px of
     // track noise would be a whole normalized unit; these observations are
-    // exact (#500).
-    cfg.init_track_sigma_px = 1e-3;
+    // exact (#500). On this gentle motion 1e-3 would leave the
+    // velocity's σ at 0.2 m/s, more than the joint fit accepts (#628).
+    cfg.init_track_sigma_px = 3e-5;
     cfg.zupt_max_disparity_px = 2e-3;  // likewise S8's stillness bound (#600)
     backend.initialize(cfg);
 
     const DVec3 g_world{{0.0, 0.0, -9.81}};
-    const T dt = 0.005;                // 200 Hz IMU
-    const std::size_t cam_every = 20;  // 10 Hz camera
+    const T dt = 0.005;  // 200 Hz IMU
+    // 10, 20 and 67 Hz cameras: the window the joint fit takes is in seconds.
+    const std::size_t cam_every = GENERATE(std::size_t{20}, std::size_t{10}, std::size_t{3});
+    CAPTURE(cam_every);
     const std::size_t steps = 240;
     const auto X = landmarks();
 
@@ -102,6 +106,7 @@ TEST_CASE("the backend bootstraps a moving start via dynamic VI init", "[sdk][ms
     REQUIRE(backend.initialized());
     // Bootstrapped by the full visual-inertial alignment, not gravity-only.
     REQUIRE(backend.init_diagnostics().method == bs::InitMethod::Dynamic);
+    REQUIRE(backend.init_diagnostics().dyn_t_last - backend.init_diagnostics().dyn_t_first > 0.9);
 
     // The recovered gravity magnitude is sane.
     REQUIRE(std::abs(backend.init_diagnostics().gravity_residual) < 0.1);

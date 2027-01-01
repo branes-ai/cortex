@@ -1,6 +1,6 @@
 ---
 title: S1 — Initialization
-description: Bootstrapping attitude, biases, gravity, and metric scale — plus the initial covariance, which since #609 correlates tilt with accelerometer bias as a static window implies.
+description: Bootstrapping attitude, biases, velocity and metric scale, from rest or in motion, and the initial covariance that says what the window determined.
 ---
 
 import { Aside } from '@astrojs/starlight/components';
@@ -55,27 +55,88 @@ Because gravity has zero horizontal components, **static accelerometer readings 
 
 ---
 
-## 2. Dynamic Initialization (Visual-Inertial Alignment)
+## 2. Dynamic Initialization (One Fit of the Images and the IMU)
 
-If the vehicle starts in motion (e.g., hand-launched or already flying), static gravity-leveling is impossible because world-frame acceleration $\mathbf{a}_{\text{world}} \neq \mathbf{0}$. S1 must perform a **Visual-Inertial Alignment** over a short sliding window (usually 1 to 2 seconds) to find metric scale.
+If the vehicle starts in motion (e.g., hand-launched or already flying), static gravity-leveling is impossible because world-frame acceleration $\mathbf{a}_{\text{world}} \neq \mathbf{0}$. S1 then has to find attitude, velocity and metric scale from a short window of images and IMU samples.
 
-![S1 alignment diagram, showing the matching of relative visual trajectories, recovered via Structure from Motion up to scale and multiplied by the scale factor s, to metric trajectories double-integrated from raw IMU accelerometer readings.](../../assessments/figures/pipeline/initialization_alignment.svg)
+### The fit
 
-1.  **Structure from Motion (SfM)**: The visual frontend tracks features over multiple frames and runs a bundle-adjustment to recover the **keyframe poses $(\mathbf{R}_i, \mathbf{p}_i)$, with positions known only up to a scale factor $s$**.
-2.  **IMU Preintegration**: The IMU Simple-integrated velocities and positions are double-integrated over the same intervals to compute the metric displacement and velocity change $\Delta \mathbf{p}$ and $\Delta \mathbf{v}$ between consecutive keyframes.
-3.  **Linear Scale Alignment**: We set up a linear system matching the visual translations to the double-integrated IMU displacements, solving for the **metric scale $s$, the per-keyframe velocities $\mathbf{v}_i$, and the gravity vector $\mathbf{g}$**. The scale multiplies the SfM displacement; the IMU terms are already metric. For each consecutive keyframe pair $(i, j)$ separated by $\Delta t$:
+Over one second the IMU's own noise moves the trajectory by far less than a pixel. The whole
+window is then a function of its start:
 
 $$
 \begin{aligned}
-s\,(\mathbf{p}_j - \mathbf{p}_i) &= \mathbf{v}_i \Delta t - \tfrac{1}{2} \mathbf{g} \Delta t^2 + \mathbf{R}_i \Delta \mathbf{p} \\
-\mathbf{v}_j - \mathbf{v}_i &= -\mathbf{g} \Delta t + \mathbf{R}_i \Delta \mathbf{v}
+\mathbf{R}(t) &= \mathbf{R}_0\,\Delta\mathbf{R}(t;\,\mathbf{b}_g) \\
+\mathbf{v}(t) &= \mathbf{v}_0 + \mathbf{g}t + \mathbf{R}_0\,\Delta\mathbf{v}(t;\,\mathbf{b}_g, \mathbf{b}_a) \\
+\mathbf{p}(t) &= \mathbf{v}_0 t + \tfrac{1}{2}\mathbf{g}t^2 + \mathbf{R}_0\,\Delta\mathbf{p}(t;\,\mathbf{b}_g, \mathbf{b}_a)
 \end{aligned}
 $$
 
-### The Scale-Observability Cliff
-Under gentle motion (such as hover or pure rotation), the acceleration vector does not change. In this regime, the system of equations is **ill-conditioned**, and the metric scale $s$ is physically unobservable. 
+The unknowns are $(\mathbf{R}_0, \mathbf{v}_0, \mathbf{b}_g, \mathbf{b}_a)$, twelve numbers, and an
+inverse-depth landmark per track. Gravity is known, so lengths are metric from the start and **there
+is no scale to solve for**. `sfm/joint_init.hpp` minimizes the reprojection error of every track
+(Levenberg–Marquardt with a Huber cost, landmarks eliminated by the Schur complement), drops outliers
+and refits. Sources: Dong-Si & Mourikis (IROS 2012) and Martinelli (IJCV 2014) for the start state as
+the unknown, Forster et al. (TRO 2017) for the preintegrated deltas, Civera et al. (TRO 2008) for
+inverse depth.
 
-To prevent the EKF from starting with a confidently wrong metric scale, Cortex runs a **Singular Value Decomposition (SVD) condition check** on the alignment matrix $\mathbf{A}$. If the ratio of the maximum to minimum singular values (condition number) exceeds a strict threshold (usually 100), the dynamic initialization is safely **declined**, forcing the system to wait for sufficient acceleration excitation.
+The inverse of the fit's 12 × 12 normal matrix is the seed's covariance. It is carried to the last
+frame, where the IMU noise over the window is added, and written into $\mathbf{P}_0$.
+
+### When it declines
+
+Under gentle motion (hover, pure rotation, constant velocity) the window does not determine the
+velocity. The fit knows this from its own covariance, and the next frame tries again when:
+
+| Declined if | Limit |
+| :--- | :--- |
+| the window is shorter than | 0.94 s, at any frame rate |
+| the velocity σ along its worst axis is above | 0.1 m/s, what a fresh filter state claims |
+| the translation moved a landmark at the median depth by less than | 10 track σ |
+| tracks with at least 3 views number fewer than | 15 |
+| $\chi^2$ per degree of freedom is above | 3 |
+| the share of observations dropped as outliers is above | 20% |
+
+If it keeps declining until the timeout, the filter starts from gravity alone, as before.
+
+The window is about a second because real tracks carry errors that the noise model does not have.
+Over 59 starts on EuRoC, windows from half a second on left 3 filters more than 0.5 m/s off after
+10 s; windows of one second left none. The limit is in seconds so that a 10 Hz and a 60 Hz camera get
+the same window; a fast camera's extra frames are skipped.
+
+<Aside type="caution" title="The fit is more confident than it should be on real images">
+  On ideal tracks the covariance is right. On EuRoC's own tracks the velocity error is typically two
+  to three times the σ the fit claims.
+</Aside>
+
+### Why not in two steps
+
+Until #628 S1 first recovered the camera poses from the images (structure from motion, up to a scale
+$s$) and then solved a linear system for the scale, the velocities and gravity:
+
+$$
+s\,(\mathbf{p}_j - \mathbf{p}_i) = \mathbf{v}_i \Delta t + \tfrac{1}{2} \mathbf{g} \Delta t^2 + \mathbf{R}_i \Delta \mathbf{p}
+$$
+
+![S1 alignment diagram, showing the matching of relative visual trajectories, recovered via Structure from Motion up to scale and multiplied by the scale factor s, to metric trajectories double-integrated from raw IMU accelerometer readings.](../../assessments/figures/pipeline/initialization_alignment.svg)
+
+That system takes the visual positions $\mathbf{p}_i$ as exact, and they multiply the unknown $s$.
+Noise in a regressor pulls its coefficient **toward zero**. Over one second the positions' noise is as
+large as the accelerations the scale is read from, so with 1 px of track noise the scale came out at
+0.23 of the true one (median over EuRoC's trajectories). The seed then said "nearly still" about a
+drone moving at 1 m/s.
+
+| Seed velocity error, EuRoC trajectories, 1 px ideal tracks | Two steps | One fit |
+|---|---:|---:|
+| median | 0.43 m/s | 0.03 m/s |
+
+The two-step path is still there for comparison (`VioConfig::joint_dynamic_init = false`,
+`vio_pipeline --set joint=0`), and the S1 capture records its window.
+
+**Tests.** `tests/sdk/joint_init.cpp`: exact tracks with a biased IMU give the state back; on the same
+noisy tracks the fit recovers 1.00 of the true speed and the two steps 0.43; the covariance covers the
+error (NEES); slipped tracks are dropped; rest and an undetermined velocity are declined.
+`tests/sdk/msckf_dynamic_init.cpp` starts the filter in motion at 10, 20 and 67 Hz.
 
 ---
 
@@ -133,11 +194,11 @@ a platform that hovers level, without turning or accelerating, keeps the sum.
   m/s²) with $\sigma_{ba}$ = 0.2, 1.0 and the old prior, the value it finds on all eleven sequences.
   The gap is a fixed rotation in the body frame, and the ground truth's 0.55 m/s² bias is its own
   estimator's output: the data supports the filter.
-- **Moving starts keep the isotropic prior.** A gravity-aligned window accelerates, so its honest
+- **A gravity-aligned moving start keeps the isotropic prior.** A gravity-aligned window accelerates, so its honest
   tilt σ is about 15°; with that, the first updates explained the seed's wrong zero velocity by
-  tilt, and three of the gate's five MH_03 draws diverged against one. A dynamic seed's tilt comes
-  from the visual-inertial alignment (0.14° off on the gate's MH_04 draw); its error is the
-  seeded velocity.
+  tilt, and three of the gate's five MH_03 draws diverged against one.
+- **A dynamic seed brings its own covariance** since #628: attitude, velocity and both biases, with
+  their correlations, from the fit ([section 2](#2-dynamic-initialization-one-fit-of-the-images-and-the-imu)).
 - **Open:** the gyro-bias prior is still the isotropic 0.1 rad/s although the static window
   measures it, so the tilt σ grows by about 0.1 rad/s × the time to the first update.
 
@@ -150,8 +211,8 @@ The mathematical contracts ensuring safe filter bootstrapping:
 | Element | Contract Specification |
 | :--- | :--- |
 | **Signature** | $\text{init}(\text{imu\_window}, \text{vision\_window}) \rightarrow (\mathbf{R}_{I}^{W}, v, b_g, b_a, g, \text{scale}, \mathbf{P}_0)$ |
-| **Pre-conditions** | Gyro/accel variance is below stationary noise threshold (static init); singular-value conditioning of SfM-IMU matrix is below 100 (dynamic init). |
-| **Post-conditions & Invariants** | **1. Gravity alignment**: Gravity vector aligns with measured mean specific force: $\|\mathbf{R}_{I}^{W} \mathbf{a}_{\text{avg}} - [0, 0, g]^T\| < 10^{-4}\text{ m/s}^2$.<br/>**2. Positive Scale**: Dynamically recovered scale $s$ is strictly positive ($s > 0$) and finite.<br/>**3. Realistic Yaw Prior**: Heading (yaw) standard deviation is seeded with a large variance: $\text{std\_dev}(yaw) \ge 45^\circ$ to reflect its unobserved status (not met: the shipped yaw σ is 0.1 rad).<br/>**4. Tilt–bias correlation**: a static seed's $\mathbf{P}_{\theta b} = \sigma_{ba}^2/g\,[\hat{\mathbf{u}}]_\times$, its 5-dof tilt-and-bias ANEES 5 (#609). |
+| **Pre-conditions** | Gyro/accel variance is below stationary noise threshold (static init); at least 0.94 s of frames that determine the velocity to 0.1 m/s (dynamic init). |
+| **Post-conditions & Invariants** | **1. Gravity alignment**: Gravity vector aligns with measured mean specific force: $\|\mathbf{R}_{I}^{W} \mathbf{a}_{\text{avg}} - [0, 0, g]^T\| < 10^{-4}\text{ m/s}^2$.<br/>**2. Metric by construction**: a dynamic seed has no scale unknown; its $\mathbf{P}_0$ is the fit's own covariance, positive-definite.<br/>**3. Realistic Yaw Prior**: Heading (yaw) standard deviation is seeded with a large variance: $\text{std\_dev}(yaw) \ge 45^\circ$ to reflect its unobserved status (not met: the shipped yaw σ is 0.1 rad).<br/>**4. Tilt–bias correlation**: a static seed's $\mathbf{P}_{\theta b} = \sigma_{ba}^2/g\,[\hat{\mathbf{u}}]_\times$, its 5-dof tilt-and-bias ANEES 5 (#609). |
 
 ---
 

@@ -121,6 +121,12 @@ struct VioConfig {
     /// dynamic-init path be exercised on sequences that happen to contain an
     /// early quiet moment. The gravity-only timeout fallback still applies.
     bool prefer_dynamic_init = false;
+    /// Dynamic init by one maximum-likelihood fit of the tracks and the IMU
+    /// (sfm/joint_init.hpp, #628), which also gives the seed's covariance. Off:
+    /// structure from motion first, then a linear alignment with the IMU, whose
+    /// scale is biased low by the noise in the SfM poses. Kept for comparison
+    /// and for the S1 bench's captures, which record that path's window.
+    bool joint_dynamic_init = true;
     /// Feature-track noise (pixels, per image coordinate) that the dynamic
     /// init's SfM window gates its RANSAC on (#500). Converted to normalized
     /// units through camera 0's focal length. Kept apart from
