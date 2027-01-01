@@ -231,6 +231,65 @@ TEST_CASE("joint init: the covariance covers the tilt and velocity error", "[sdk
     REQUIRE(sum / n < 6.5);
 }
 
+TEST_CASE("joint init: the covariance covers the bias error with a noisy IMU", "[sdk][sfm][joint-init]") {
+    // The fit takes the IMU as exact, so its noise ends up in the biases. With good
+    // tracks that is most of their error, and a covariance that counts only the
+    // tracks' noise claims far more than it knows (review of #632).
+    T gyro = 0.0, accel = 0.0;
+    int n = 0;
+    for (std::uint64_t seed = 1; seed <= 60; ++seed) {
+        Setup s;
+        s.noise_px = 0.3;
+        s.imu_noise = true;
+        s.seed = 500 + seed;
+        const auto r = fit(window(s), s.noise_px);
+        REQUIRE(r.success);
+        const auto nees = [&](std::size_t at, const Vec3& error) {
+            bs::DynMat<T> C(3, 3), e(3, 1);
+            for (std::size_t i = 0; i < 3; ++i) {
+                e(i, 0) = error[i];
+                for (std::size_t j = 0; j < 3; ++j)
+                    C(i, j) = r.covariance(at + i, at + j);
+            }
+            const auto y = bs::spd_solve(C, e);
+            return e(0, 0) * y(0, 0) + e(1, 0) * y(1, 0) + e(2, 0) * y(2, 0);
+        };
+        gyro += nees(6, r.gyro_bias - s.bg);
+        accel += nees(9, r.accel_bias - s.ba);
+        ++n;
+    }
+    INFO("mean NEES: gyro bias " << gyro / n << ", accel bias " << accel / n << " (3 dof)");
+    REQUIRE(gyro / n > 2.0);
+    REQUIRE(gyro / n < 4.2);
+    REQUIRE(accel / n > 1.0);  // its prior holds it: the planted one is under 1 sigma
+    REQUIRE(accel / n < 4.2);
+}
+
+TEST_CASE("joint init: the bias covariance grows with the IMU noise", "[sdk][sfm][joint-init]") {
+    Setup s;
+    s.noise_px = 0.3;
+    s.imu_noise = true;
+    const auto w = window(s);
+    const auto with = [&](T scale) {
+        auto o = options(s.noise_px);
+        o.gyro_noise_density *= scale;
+        o.accel_noise_density *= scale;
+        o.max_velocity_sigma = o.max_scale_sigma = 10.0;  // judge the covariance, not the gates
+        const auto r = sfm::joint_init<T>(w.frames, {}, o);
+        REQUIRE(r.success);
+        return r.covariance;
+    };
+    const auto none = with(0.0), one = with(1.0), two = with(2.0);
+    for (std::size_t i = 6; i < 12; ++i) {
+        CAPTURE(i);
+        REQUIRE(one(i, i) > none(i, i));
+        // Linear in the noise's variance, in every entry of the bias rows.
+        for (std::size_t j = 0; j < 12; ++j)
+            REQUIRE_THAT(two(i, j) - none(i, j), Catch::Matchers::WithinAbs(4.0 * (one(i, j) - none(i, j)), 1e-12));
+    }
+    REQUIRE(bs::msckf::is_positive_semidefinite(two));
+}
+
 TEST_CASE("joint init: slipped tracks are dropped", "[sdk][sfm][joint-init]") {
     Setup s;
     s.noise_px = 0.5;

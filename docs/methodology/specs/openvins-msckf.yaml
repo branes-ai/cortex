@@ -218,6 +218,7 @@ nodes:
       - {file: tests/sdk/joint_init.cpp, case: "joint init: exact tracks and a biased IMU give the state back"}
       - {file: tests/sdk/joint_init.cpp, case: "joint init: track noise does not shrink the scale, as it does in the two-step alignment"}
       - {file: tests/sdk/joint_init.cpp, case: "joint init: the covariance covers the tilt and velocity error"}
+      - {file: tests/sdk/joint_init.cpp, case: "joint init: the covariance covers the bias error with a noisy IMU"}
       - {file: tests/sdk/joint_init.cpp, case: "joint init: a window at constant velocity is declined"}
     status: implemented
     decisions:
@@ -274,8 +275,8 @@ nodes:
         alternatives: ["zero, with σ_ba (to #609)"]
         reason: "with g known the window measures the bias along up. On EuRoC |f̄| − 9.81 is −0.011 to −0.035 m/s² at each sequence's stillest early second against the ground truth's −0.024 to −0.058 along up: it halves that component's error, and the residual is within the gravity σ"
       - question: the prior of a dynamic seed
-        chosen: "the joint fit's own covariance of (δθ, δv, δb_g, δb_a) at the window's last frame, with the IMU noise over the window added (#628); position and yaw keep σ = 0.1, they are gauges"
-        alternatives: ["the fresh state's isotropic σ = 0.1 (to #628)", "the isotropic prior with a wider velocity σ (0.3, 0.5, 1 m/s)", "the fit's covariance with a 0.05 m/s floor on the velocity σ"]
+        chosen: "the joint fit's own covariance of (δθ, δv, δb_g, δb_a) at the window's last frame, with the IMU noise added: what it does to the state along the window and to the fit, which takes the IMU as exact (#628); position and yaw keep σ = 0.1, they are gauges"
+        alternatives: ["the fresh state's isotropic σ = 0.1 (to #628)", "the isotropic prior with a wider velocity σ (0.3, 0.5, 1 m/s)", "the IMU noise in attitude and velocity only (to the review of #632: the gyro bias's NEES was 3.5 at 1 px of track noise and 6.8 at 0.3 px, 3 is ideal; now 3.1 and 2.8)", "the fit's covariance with a 0.05 m/s floor on the velocity σ"]
         reason: "the two-step alignment had no usable covariance: its solve is unweighted and its velocity error (0.43 m/s median on EuRoC trajectories at 1 px) was far outside 0.1. A wider velocity σ moved the gate's MH_04 divergence to MH_01. The fit's covariance holds on ideal tracks (1 of 252 starts beyond 3σ); on real tracks the velocity error is typically 2–3 times the claimed σ, and a floor of 0.05 m/s made no clear difference over 59 starts"
 
   - id: propagate
