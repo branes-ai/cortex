@@ -534,9 +534,9 @@ system_invariants:
     text: told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks)
     check: {file: scripts/euroc-consistency.sh}
     status: holds
-    note: "median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.10× vs 0.23×; 0.07× vs 0.19×), passes 3 (1.000)"
+    note: "median NIS 1.01: passes 1 (0 of 66 diverge, #628), passes 2 (0.10× vs 0.21×; 0.07× vs 0.19×), passes 3 (1.000)"
   - id: accuracy
     text: 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences
     check: {file: scripts/euroc-baseline.sh}
     status: failing
-    note: "ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.03×; rotation RPE 0.97° vs 1.07°"
+    note: "ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 0.97° vs 1.07°"

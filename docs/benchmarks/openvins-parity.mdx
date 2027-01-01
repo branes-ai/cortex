@@ -16,7 +16,7 @@ stage of the pipeline and says where that came from.
 |---|---:|---:|---:|
 | Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.91×** | 1 |
 | Worst sequence, same ratio | 4.4× | **1.2×** | 1 |
-| Translation RPE ÷ OpenVINS mono | — | 1.03× | 1 |
+| Translation RPE ÷ OpenVINS mono | — | 1.02× | 1 |
 | Rotation RPE | 1.57° | 0.97° | 1.07° |
 
 What each part is worth, measured by taking it out. This table was measured at
@@ -48,7 +48,7 @@ because the filter is measurably inconsistent without it
   - These settings were chosen on the same 11 sequences they are scored on. No
     held-out dataset has been run.
   - Changes that should not matter move the median by about ±0.1×: 10, 11 and 14
-    clones give 0.91×, 0.91× and 0.99× (0.96×, 0.90× and 0.99× before <Issue id={628} />; at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
+    clones give 0.88×, 0.91× and 0.99× (0.96×, 0.90× and 0.99× before <Issue id={628} />; at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
     0.91×, 0.80×, 1.03× and 1.04×). On MH_02, S8 holding 184 frames instead of 185
     is enough to go from 0.8× to 1.1×. A smaller difference says nothing.
   - OpenVINS's own numbers are the recorded aggregates of the unmodified binary.
@@ -373,6 +373,11 @@ determine the velocity is declined ([S1](../pipeline/stages/s1-initialization.md
 A wider prior for the old seed's velocity (0.3, 0.5 and 1 m/s) only moved the divergence to
 MH_01.
 
+**The biases absorb the IMU's noise.** The fit takes the IMU as exact, and its covariance at first
+left the IMU noise out of the biases. At the shipped 1 px of track noise the gyro bias's NEES was 3.5
+(3 is ideal), at 0.3 px 6.8. Now it is 3.1 and 2.8
+([S1](../pipeline/stages/s1-initialization.mdx#the-fit)).
+
 **A window at constant velocity has no scale.** Review of the first version found that it accepted
 one: the weak first guess at each landmark's depth, counted once per track, passed for a
 measurement. In a scene four times as deep as the guess, 28 of 30 simulated windows at 0.8 m/s were
@@ -398,6 +403,10 @@ heading: $|\hat{\mathbf{z}}\times\hat{\mathbf{v}}|^2/\sigma^2$ of yaw informatio
 with the Jacobian at the first estimate
 ([S8](../pipeline/stages/s8-zero-velocity.mdx#zero-velocity-says-nothing-about-heading)).
 
+The R-IEKF has its own rest update and got the same fix afterwards. The median yaw σ it keeps on the
+gate went from 0.856 to 1.000, and MH_02's rotation RPE over the whole run from 1.95° to 0.73°. Its
+ATE stays at 1.36×.
+
 **What each fix is worth.** Measured one at a time:
 
 | | neither | S1 only | S8 only | both |
@@ -413,10 +422,12 @@ with the Jacobian at the first estimate
 | Gate, MSCKF: yaw σ kept on MH_03 | 0.07–0.38 | 0.68–0.96 | 0.98–1.00 | 1.00 |
 
 Both are needed: a moving start that seeds the wrong velocity is not rescued by an honest rest
-update, and a good start does not stop the heading from turning at rest. (The R-IEKF has its
-own rest update, so "S8 only" is the old filter there.) "S1 only" was measured before the fit
+update, and a good start does not stop the heading from turning at rest. (The R-IEKF's own rest
+update was still the old one here, so "S8 only" is the old filter there.) "S1 only" was measured before the fit
 learned to decline constant velocity, a change that moved only MH_01 and MH_02 on real images,
-and MH_01 the most: its window ATE at 11 clones went from 0.091 to 0.105 m.
+and MH_01 the most: its window ATE at 11 clones went from 0.091 to 0.105 m. With the IMU noise in
+the start's bias covariance it is back at 0.091 m, so a difference of this size between two sound
+starts says little.
 
 **What it costs.** MH_02's position error over the whole run rises, and at 14 clones MH_04 goes
 from 0.157 to 0.181 m with the S8 fix (at 11 clones it does not rise). The median does not move.
@@ -456,7 +467,4 @@ five on the fast sequences. The missing states stay open as <Issue id={332} />.
 - On real images the fit that seeds a moving start is two to three times more certain of
   its velocity than it should be ([S1](#s1-a-moving-start-that-said-nearly-still)).
 - S7 for the R-IEKF, which is at 1.36× without it.
-- The R-IEKF's own rest update still poses v = 0 in the world frame, and it is what lowers that
-  filter's yaw σ: on V1_01, V2_01, V2_02 and MH_01 the gate keeps 0.61–0.85 of it, and 1.00 with
-  the update off. It cannot simply go: without it one of those 24 matched runs diverges.
 - A dataset that none of this was tuned on.

@@ -202,8 +202,8 @@ on image (20 Hz):
 | NIS ≈ dim(measurement) per update | `tests/sdk/consistency.cpp` “NEES/NIS flag over- and under-confidence…” | unknown |
 | innovations zero-mean and white | `tests/sdk/innovation_whiteness.cpp` “i.i.d. N(0,1) innovations read as zero-mean and white…” | unknown |
 | no information gained along global yaw and translation (the 4-D unobservable space) | `tests/tools/observability_ledger.cpp` “Observability ledger: on the synthetic world the leak is yaw…” | holds — the yaw leak (#480) is closed by first-estimates Jacobians (#606): V1_01 1.9e11 → 3.3e-10 rad⁻² |
-| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | holds — median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.10× vs 0.23×; 0.07× vs 0.19×), passes 3 (1.000) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.03×; rotation RPE 0.97° vs 1.07° |
+| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | holds — median NIS 1.01: passes 1 (0 of 66 diverge, #628), passes 2 (0.10× vs 0.21×; 0.07× vs 0.19×), passes 3 (1.000) |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 0.97° vs 1.07° |
 
 ## Gap report
 
@@ -221,4 +221,4 @@ What `pipeline_graph.py gaps` reports for this spec (13 items):
 - node 'online_calib' (S10): partially implemented
 - node 'online_calib': deviates from the paper: extrinsics only (VioConfig::estimate_extrinsics, off by default); no intrinsics; no time offset (#332)
 - system invariant 'nees': failing — the body-frame filter is over-confident on EuRoC (#212, #605)
-- system invariant 'accuracy': failing — ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.03×; rotation RPE 0.97° vs 1.07°
+- system invariant 'accuracy': failing — ATE median 0.91× OpenVINS mono, worst 1.2× (V1_02); translation RPE 1.02×; rotation RPE 0.97° vs 1.07°

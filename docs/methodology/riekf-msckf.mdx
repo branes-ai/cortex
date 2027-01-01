@@ -176,8 +176,8 @@ on image (20 Hz):
 | NIS ≈ dim(measurement) per update | `sdk/include/branes/sdk/msckf/invariant_vio_backend.hpp` `nis_consistency` | failing — real KLT tracks: normalized NIS 0.1–0.5, under-confident (6.8–15.4 on the fast sequences before the front end's gates) |
 | innovations zero-mean and white | `sdk/include/branes/sdk/msckf/invariant_vio_backend.hpp` `innovation_whiteness` | unknown — reported since #608 |
 | no information gained along global yaw and translation (the 4-D unobservable space) | `tests/sdk/msckf_invariant_backend.cpp` “invariant backend: the marginalized joint update annihilates the 4-DoF gauge…” | holds |
-| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | holds — median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.32× vs 0.52×; 0.21× vs 0.48×), passes 3 (0.856; what is lost is the rest update's, 1.00 without it) |
-| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.18° |
+| told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks) | `scripts/euroc-consistency.sh` | holds — median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.29× vs 0.52×; 0.20× vs 0.49×), passes 3 (1.000) |
+| 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences | `scripts/euroc-baseline.sh` | failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.12° |
 
 ## Changes from the base
 
@@ -210,4 +210,4 @@ What `pipeline_graph.py gaps` reports for this spec (15 items):
 - node 'slam_update' (S7): not implemented
 - node 'online_calib' (S10): not implemented
 - system invariant 'nis': failing — real KLT tracks: normalized NIS 0.1–0.5, under-confident (6.8–15.4 on the fast sequences before the front end's gates)
-- system invariant 'accuracy': failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.18°
+- system invariant 'accuracy': failing — ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.12°
