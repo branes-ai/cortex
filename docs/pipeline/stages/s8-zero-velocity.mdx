@@ -61,9 +61,15 @@ and the ground truth turned by less than 0.1°. Without S8 the jumps were gone.
 `tests/sdk/zero_velocity.cpp`, "S8 adds no information about yaw or position", pins it: one
 update used to take the yaw information from 613 to 1913 rad⁻², and now three leave it at 613.
 
-The R-IEKF writes its own rest update, in its invariant error, and still poses it in the world
-frame. It has the same fault: on four sequences of the gate its yaw σ falls to 0.61–0.85 of the
-start with the update and stays at 1.00 without it. That is still open.
+The R-IEKF writes its own rest update, in its invariant error, and had the same fault. There the
+attitude error turns the attitude and the velocity together, $\mathbf{R} =
+\mathrm{Exp}(\delta\boldsymbol\theta)\hat{\mathbf{R}}$ and $\mathbf{v} =
+\mathrm{Exp}(\delta\boldsymbol\theta)\hat{\mathbf{v}} + \boldsymbol\nu$, so it drops out of the body
+velocity: $\mathbf{R}^T\mathbf{v} \approx \hat{\mathbf{R}}^T(\hat{\mathbf{v}} + \boldsymbol\nu)$.
+What is left is $\mathbf{H}_\nu = \mathbf{I}$ with $\mathbf{r} = -\hat{\mathbf{v}}$ and no attitude
+column, whatever the estimate, so no first estimates are needed.
+`tests/sdk/invariant_zero_velocity.cpp`, "invariant S8: the update adds no information about yaw or
+position", pins it: one old update added 1300 rad⁻².
 
 ## The noise hid the rest
 

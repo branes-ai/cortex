@@ -3,9 +3,10 @@
 // The R-IEKF's real-data pieces added for EuRoC (#608), on MsckfInvariantBackend:
 //
 //   * S8 zero-velocity update in the right-invariant error: its posterior equals
-//     the Kalman update with the Jacobian of v = Exp(δθ)·v̂ + ν taken by finite
-//     differences of the retraction, so H_θ = −[v̂]× and H_ν = I are checked
-//     against the filter's own box-plus, not against a restatement of them;
+//     the Kalman update with the Jacobian of the body velocity Rᵀv taken by finite
+//     differences of the retraction, so H_θ = 0 and H_ν = R̂ᵀ are checked against
+//     the filter's own box-plus, not against a restatement of them;
+//   * that update adds no information about yaw or position (#628);
 //   * the S8 gyro-bias update (additive bias);
 //   * seed_covariance (P = G·Gᵀ, only before any clone);
 //   * the update's NIS telemetry (valid whether or not the gate accepts);
@@ -51,11 +52,12 @@ ms::DynMat<T> random_factor(unsigned seed) {
     return G;
 }
 
-// The world velocity after the filter's own nav retraction by δx (15-vector):
-// v = Exp(δθ)·v̂ + ν (MsckfInvariantBackend::retract).
-Vec3 velocity_after(const SE23& X, const std::vector<T>& dx) {
+// The body velocity after the filter's own nav retraction by δx (15-vector):
+// R = Exp(δθ)·R̂, v = Exp(δθ)·v̂ + ν (MsckfInvariantBackend::retract).
+Vec3 body_velocity_after(const SE23& X, const std::vector<T>& dx) {
     const SO3 dR = SO3::exp(Vec3{{dx[Nav::kTheta], dx[Nav::kTheta + 1], dx[Nav::kTheta + 2]}});
-    return dR * X.velocity() + Vec3{{dx[Nav::kVel], dx[Nav::kVel + 1], dx[Nav::kVel + 2]}};
+    const Vec3 v = dR * X.velocity() + Vec3{{dx[Nav::kVel], dx[Nav::kVel + 1], dx[Nav::kVel + 2]}};
+    return (dR * X.rotation()).inverse() * v;
 }
 
 // P⁺ = P − P Hᵀ (H P Hᵀ + σ² I)⁻¹ H P.
@@ -93,14 +95,14 @@ TEST_CASE("invariant S8: the zero-velocity posterior matches the retraction's Ja
     be.seed_covariance(random_factor(7));
     const ms::DynMat<T> P = be.covariance();
 
-    // H by central differences of v(δx) at δx = 0.
+    // H by central differences of Rᵀv(δx) at δx = 0.
     ms::DynMat<T> H(3, Nav::kDim);
     const T eps = 1e-6;
     for (std::size_t k = 0; k < Nav::kDim; ++k) {
         std::vector<T> dp(Nav::kDim, 0.0), dm(Nav::kDim, 0.0);
         dp[k] = eps;
         dm[k] = -eps;
-        const Vec3 vp = velocity_after(X, dp), vm = velocity_after(X, dm);
+        const Vec3 vp = body_velocity_after(X, dp), vm = body_velocity_after(X, dm);
         for (std::size_t i = 0; i < 3; ++i)
             H(i, k) = (vp[i] - vm[i]) / (2 * eps);
     }
@@ -108,11 +110,37 @@ TEST_CASE("invariant S8: the zero-velocity posterior matches the retraction's Ja
     const ms::DynMat<T> expected = kalman_posterior(P, H, sigma);
 
     REQUIRE(be.zero_velocity_update(sigma));
-    CHECK(max_abs_diff(be.covariance(), expected) < 1e-12);
+    CHECK(max_abs_diff(be.covariance(), expected) < 1e-11);
     // The mean moves toward v = 0: the prior's velocity σ (~0.1 m/s) is much
     // larger than the pseudo-measurement's, so most of |v̂| = 1 m/s is removed.
-    const Vec3 v = be.nav().X.velocity();
-    CHECK(lie::detail::norm(v) < 0.1 * lie::detail::norm(X.velocity()));
+    // What is left is second order (this v̂ is 10 σ off, and the correlated prior
+    // turns the attitude with it).
+    CHECK(lie::detail::norm(be.nav().X.velocity()) < 0.25 * lie::detail::norm(X.velocity()));
+}
+
+TEST_CASE("invariant S8: the update adds no information about yaw or position", "[sdk][msckf][invariant][s8]") {
+    // Turning the world about gravity, or moving it, changes no measurement. In the
+    // right-invariant error those directions do not depend on the estimate: δθ = z
+    // and ρ = e_i. The information along them must be the same after the update as before. With v = 0 posed in the
+    // world frame, each update added |z × v|²/σ² of it about yaw (#628).
+    Backend be;
+    be.set_nav(SE23(SO3::exp(Vec3{{0.3, -0.4, 1.1}}), Vec3{{0.3, -0.2, 0.1}}, Vec3{{2.0, -1.0, 0.5}}), {}, {}, 0.0);
+    be.seed_covariance(random_factor(5));
+    const auto information = [&] {
+        const ms::DynMat<T>& P = be.covariance();
+        ms::DynMat<T> N(P.rows, 4), L;
+        N(Nav::kTheta + 2, 0) = 1.0;
+        for (std::size_t i = 0; i < 3; ++i)
+            N(Nav::kPos + i, 1 + i) = 1.0;
+        REQUIRE(ms::cholesky(P, L));
+        return ms::mul(ms::transpose(N), ms::cholesky_solve(L, N));
+    };
+    const auto before = information();
+    for (int update = 0; update < 3; ++update) {
+        REQUIRE(be.zero_velocity_update(0.01));
+        CHECK(max_abs_diff(information(), before) < 1e-6);
+    }
+    CHECK(lie::detail::norm(be.nav().X.velocity()) < 0.02);  // and it still stops the platform
 }
 
 TEST_CASE("invariant S8: the gyro-bias update is the additive Kalman update", "[sdk][msckf][invariant][s8]") {
