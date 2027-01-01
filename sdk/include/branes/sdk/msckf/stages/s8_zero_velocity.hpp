@@ -252,16 +252,32 @@ private:
     std::deque<std::vector<std::pair<std::uint64_t, std::pair<T, T>>>> frames_;
 };
 
-/// The v = 0 pseudo-measurement: H selects the velocity block, r = −v, and each
-/// axis has variance σ². Returns the error-state correction.
+/// The v = 0 pseudo-measurement, posed in the body frame: h(x) = Rᵀv, r = −Rᵀv,
+/// and each axis has variance σ². Returns the error-state correction.
+///
+/// At a true v = 0 it says the same as v = 0 in the world frame. Off it, at the
+/// estimate's v̂ ≠ 0, the world-frame form is not invariant to turning the world
+/// about gravity: along that unobservable direction (δθ = Rᵀẑ, δv = ẑ × v̂) its H
+/// gives ẑ × v̂, not zero, so every update adds |ẑ × v̂|²/σ² of yaw information
+/// that no sensor measured, and the filter turns on it. The body velocity does
+/// not depend on yaw, so here H is zero there (the observability argument of Li &
+/// Mourikis, IJRR 2013). With R = R̂·Exp(δθ): ∂h/∂δθ = [R̂ᵀv̂]×, ∂h/∂δv = R̂ᵀ, both
+/// taken at the first estimate with FEJ, as propagation takes its own (#628).
 template <math::Scalar T, class Cov>
 std::vector<T> apply(State<T, Cov>& s, T velocity_sigma) {
+    namespace ld = math::lie::detail;
     const std::size_t n = s.dim();
+    const auto v = s.R.inverse() * s.v;
+    const auto Rt = ld::transpose(s.lin_R().matrix());
+    const auto hv = ld::hat(Rt * s.lin_v());
     DynMat<T> H(3, n);
     std::vector<T> r(3), R(3, velocity_sigma * velocity_sigma);
     for (std::size_t i = 0; i < 3; ++i) {
-        H(i, State<T>::kVel + i) = T{1};
-        r[i] = -s.v[i];
+        for (std::size_t j = 0; j < 3; ++j) {
+            H(i, State<T>::kTheta + j) = hv(i, j);
+            H(i, State<T>::kVel + j) = Rt(i, j);
+        }
+        r[i] = -v[i];
     }
     return StateHelper<T>::ekf_update(s, H, std::span<const T>{r}, std::span<const T>{R});
 }

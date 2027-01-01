@@ -195,13 +195,61 @@ TEST_CASE("S8 pseudo-measurements pull v to zero and b_g to the mean rate", "[sd
     const T var_v = s.covariance()(bs::msckf::State<T>::kVel, bs::msckf::State<T>::kVel);
     (void)s8::apply(s, 0.01);
     REQUIRE(ld::norm(s.v) < 1e-3);  // σ 0.01 against a prior σ of 0.5
-    REQUIRE(s.covariance()(bs::msckf::State<T>::kVel, bs::msckf::State<T>::kVel) < 1e-3 * var_v);
+    // What it measured is the body velocity: δv − [v̂]×δθ at the v̂ it was taken at (R = I).
+    const Vec3 v0{{0.3, -0.2, 0.1}};
+    const auto hv = ld::hat(v0);
+    bs::DynMat<T> B(1, s.dim());
+    B(0, bs::msckf::State<T>::kVel) = 1.0;
+    for (std::size_t j = 0; j < 3; ++j)
+        B(0, bs::msckf::State<T>::kTheta + j) = hv(0, j);
+    REQUIRE(bs::msckf::mul(bs::msckf::mul(B, s.covariance()), bs::msckf::transpose(B))(0, 0) < 1e-3 * var_v);
 
     const Vec3 rate{{0.004, -0.002, 0.003}};
     (void)s8::apply_gyro_bias(s, rate, 0.001);
     for (std::size_t i = 0; i < 3; ++i)
         REQUIRE_THAT(s.bg[i], Catch::Matchers::WithinAbs(rate[i], 1e-5));
     REQUIRE(bs::msckf::is_positive_semidefinite(s.covariance()));
+}
+
+TEST_CASE("S8 adds no information about yaw or position", "[sdk][msckf][s8]") {
+    // At rest nothing tells yaw or position: the world may be turned about
+    // gravity, or moved, without changing any measurement. The information
+    // P^-1 along those directions must be the same after the update as before.
+    // With v = 0 posed in the world frame it is not once the estimate moves at
+    // all, and EuRoC MH_02 turned 10 deg in yaw while it lay on the ground (#628).
+    using St = bs::msckf::State<T>;
+    St s(0.1);
+    s.R = branes::math::lie::SO3<T>::exp(Vec3{{0.3, -0.4, 1.1}});
+    s.p = Vec3{{2.0, -1.0, 0.5}};
+    s.v = Vec3{{0.3, -0.2, 0.1}};
+    const std::size_t n = s.dim();
+    const Vec3 up{{0.0, 0.0, 1.0}};
+    // With FEJ the directions stay at the first estimate, which is where
+    // propagation carries them from, whatever the updates do to the estimate.
+    s.fej = true;
+    s.nav_first = {s.R, s.p, s.v};
+    s.has_nav_first = true;
+    const auto information = [&] {
+        bs::DynMat<T> N(n, 4);
+        const Vec3 dth = s.nav_first.R.inverse() * up, dp = ld::cross(up, s.nav_first.p),
+                   dv = ld::cross(up, s.nav_first.v);
+        for (std::size_t i = 0; i < 3; ++i) {
+            N(St::kTheta + i, 0) = dth[i];
+            N(St::kPos + i, 0) = dp[i];
+            N(St::kVel + i, 0) = dv[i];
+            N(St::kPos + i, 1 + i) = 1.0;
+        }
+        return bs::msckf::mul(bs::msckf::transpose(N), bs::spd_solve(s.covariance(), N));
+    };
+    const auto before = information();
+    for (int update = 0; update < 3; ++update) {
+        (void)s8::apply(s, 0.01);
+        const auto after = information();
+        for (std::size_t i = 0; i < 4; ++i)
+            for (std::size_t j = 0; j < 4; ++j)
+                REQUIRE_THAT(after(i, j), Catch::Matchers::WithinAbs(before(i, j), 1e-6));
+    }
+    REQUIRE(ld::norm(s.v) < 0.02);  // and it still stops the platform
 }
 
 TEST_CASE("the backend holds its velocity at rest only with S8", "[sdk][msckf][s8]") {
