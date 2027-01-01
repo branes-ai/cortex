@@ -16,7 +16,7 @@ stage of the pipeline and says where that came from.
 |---|---:|---:|---:|
 | Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.91×** | 1 |
 | Worst sequence, same ratio | 4.4× | **1.2×** | 1 |
-| Translation RPE ÷ OpenVINS mono | — | 1.02× | 1 |
+| Translation RPE ÷ OpenVINS mono | — | 1.03× | 1 |
 | Rotation RPE | 1.57° | 0.97° | 1.07° |
 
 What each part is worth, measured by taking it out. This table was measured at
@@ -48,7 +48,7 @@ because the filter is measurably inconsistent without it
   - These settings were chosen on the same 11 sequences they are scored on. No
     held-out dataset has been run.
   - Changes that should not matter move the median by about ±0.1×: 10, 11 and 14
-    clones give 0.91×, 0.91× and 1.02× (0.96×, 0.90× and 0.99× before <Issue id={628} />; at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
+    clones give 0.91×, 0.91× and 0.99× (0.96×, 0.90× and 0.99× before <Issue id={628} />; at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
     0.91×, 0.80×, 1.03× and 1.04×). On MH_02, S8 holding 184 frames instead of 185
     is enough to go from 0.8× to 1.1×. A smaller difference says nothing.
   - OpenVINS's own numbers are the recorded aggregates of the unmodified binary.
@@ -366,12 +366,18 @@ determine the velocity is declined ([S1](../pipeline/stages/s1-initialization.md
 | | Two steps | One fit |
 |---|---:|---:|
 | Seed velocity error, 1 px, median | 0.43 m/s | 0.03 m/s |
-| MH_04, 1 px, seed 2, MSCKF | 956 m | 0.023 m |
-| the same, R-IEKF | 1416 m | 0.043 m |
+| MH_04, 1 px, seed 2, MSCKF | 956 m | 0.024 m |
+| the same, R-IEKF | 1416 m | 0.040 m |
 | Starts on real images more than 0.5 m/s off after 10 s | 4 of 41 | 0 of 59 |
 
 A wider prior for the old seed's velocity (0.3, 0.5 and 1 m/s) only moved the divergence to
 MH_01.
+
+**A window at constant velocity has no scale.** Review of the first version found that it accepted
+one: the weak first guess at each landmark's depth, counted once per track, passed for a
+measurement. In a scene four times as deep as the guess, 28 of 30 simulated windows at 0.8 m/s were
+accepted with a median error of 0.59 m/s. Now none of the test's are
+([S1](../pipeline/stages/s1-initialization.mdx#when-it-declines)).
 
 **Tests.** `tests/sdk/joint_init.cpp`: on the same noisy tracks the fit recovers 1.00 of the
 true speed, the two steps 0.43. `tests/sdk/msckf_dynamic_init.cpp` starts in motion at 10, 20
@@ -399,7 +405,7 @@ with the Jacobian at the first estimate
 | Median ATE ratio, 11 clones | 0.90× | 0.90× | 0.91× | 0.91× |
 | Median rotation RPE, 11 clones | 1.11° | 1.11° | 0.97° | 0.97° |
 | MH_02 rotation RPE, whole run, 11 clones | 3.9° | 3.9° | 0.80° | 0.80° |
-| MH_02 ATE, whole run, 11 clones | 0.137 m | 0.159 m | 0.167 m | 0.167 m |
+| MH_02 ATE, whole run, 11 clones | 0.137 m | 0.159 m | 0.167 m | 0.166 m |
 | Gate, MSCKF: matched runs that diverge | 1 | 0 | 0 | 0 |
 | Gate, R-IEKF: the same | 1 | 0 | 1 | 0 |
 | Gate, MSCKF: MH_03 runs with the wide `R` over 10 m | 1 of 6 | 0 of 6 | **5 of 6** | 0 of 6 |
@@ -408,7 +414,9 @@ with the Jacobian at the first estimate
 
 Both are needed: a moving start that seeds the wrong velocity is not rescued by an honest rest
 update, and a good start does not stop the heading from turning at rest. (The R-IEKF has its
-own rest update, so "S8 only" is the old filter there.)
+own rest update, so "S8 only" is the old filter there.) "S1 only" was measured before the fit
+learned to decline constant velocity, a change that moved only MH_01 and MH_02 on real images,
+and MH_01 the most: its window ATE at 11 clones went from 0.091 to 0.105 m.
 
 **What it costs.** MH_02's position error over the whole run rises, and at 14 clones MH_04 goes
 from 0.157 to 0.181 m with the S8 fix (at 11 clones it does not rise). The median does not move.

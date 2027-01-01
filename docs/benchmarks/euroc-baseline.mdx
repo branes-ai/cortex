@@ -55,8 +55,8 @@ The numbers come from `scripts/euroc-baseline.json`, which
 
 | Sequence | cortex, whole run | cortex, window | OpenVINS mono | OpenVINS stereo | cortex ÷ OV mono |
 |---|---:|---:|---:|---:|---:|
-| MH_01_easy | 0.124 | 0.091 | 0.096 | 0.072 | 0.9× |
-| MH_02_easy | 0.167 | 0.151 | 0.168 | 0.117 | 0.9× |
+| MH_01_easy | 0.140 | 0.105 | 0.096 | 0.072 | 1.1× |
+| MH_02_easy | 0.166 | 0.152 | 0.168 | 0.117 | 0.9× |
 | MH_03_medium | 0.148 | 0.135 | 0.147 | 0.096 | 0.9× |
 | MH_04_difficult | 0.135 | 0.140 | 0.147 | 0.127 | 0.9× |
 | MH_05_difficult | 0.321 | 0.313 | 0.458 | 0.281 | 0.7× |
@@ -75,8 +75,8 @@ Over the window:
 
 | Sequence | cortex | OpenVINS mono | OpenVINS stereo |
 |---|---:|---:|---:|
-| MH_01_easy | 0.131 m / 1.25° | 0.137 m / 1.55° | 0.141 m / 1.67° |
-| MH_02_easy | 0.183 m / 0.77° | 0.173 m / 1.07° | 0.132 m / 0.86° |
+| MH_01_easy | 0.141 m / 1.28° | 0.137 m / 1.55° | 0.141 m / 1.67° |
+| MH_02_easy | 0.183 m / 0.75° | 0.173 m / 1.07° | 0.132 m / 0.86° |
 | MH_03_medium | 0.198 m / 0.94° | 0.178 m / 0.61° | 0.159 m / 0.62° |
 | MH_04_difficult | 0.219 m / 0.59° | 0.206 m / 0.83° | 0.213 m / 0.50° |
 | MH_05_difficult | 0.397 m / 0.70° | 0.506 m / 1.06° | 0.300 m / 0.85° |
@@ -90,14 +90,14 @@ Over the window:
 ## What the baseline says
 
 - **The median is at OpenVINS mono's level:** 0.91× in 4-DoF ATE (it was 2.6×),
-  and 0.91× to 1.02× over 10, 11 and 14 clones, which is its noise. The worst
+  and 0.91× to 0.99× over 10, 11 and 14 clones, which is its noise. The worst
   sequence is V1_02 at 1.2× (1.2× and 1.1× at 10 and 14 clones; at 14 it is MH_04, 1.2×).
 - **MH_02 no longer turns at rest.** Its rotation RPE over the whole run was 3.9° and is
   0.80° (0.81° and 0.88° at 10 and 14 clones). The cause was the zero-velocity update, not the
   moving start ([S8](openvins-parity.mdx#s8-a-rest-that-turned-the-drone)). Its ATE over the
-  whole run went from 0.137 to 0.167 m.
+  whole run went from 0.137 to 0.166 m.
 - **Relative motion is level, too.** The
-  translation RPE is 1.02× OpenVINS mono's at the median, and the median rotation RPE
+  translation RPE is 1.03× OpenVINS mono's at the median, and the median rotation RPE
   is 0.97° against 1.07°.
 - [Closing the Gap to OpenVINS](openvins-parity.mdx) says what changed, stage by
   stage. The findings below come from the versions before it and explain how the
@@ -290,10 +290,10 @@ Both backends pass, for the first time. What changed is in
 | 1. No divergence (66 matched runs) | **pass** | **pass** |
 | 2. Matched beats the wide `R` (median, 1 px / 0.5 px) | **pass:** 0.10× vs 0.23×; 0.07× vs 0.19× | **pass:** 0.32× vs 0.52×; 0.21× vs 0.48× |
 | 3. No yaw collapse (median yaw σ min ÷ anchor ≥ 0.5) | **pass:** 1.000 (0.815 before) | **pass:** 0.856 (0.828 before) |
-| Median NIS, matched runs | 1.01 | 1.00 |
+| Median NIS, matched runs | 1.00 | 1.00 |
 
-- **The draw that diverged** (MH_04, 1 px, seed 2) now ends at 0.023 m in the MSCKF and
-  0.043 m in the R-IEKF.
+- **The draw that diverged** (MH_04, 1 px, seed 2) now ends at 0.024 m in the MSCKF and
+  0.040 m in the R-IEKF.
 - **MH_03 is no longer the exception in condition 3:** its yaw σ stays at 1.00 of the anchor in
   the MSCKF and at 0.89–0.94 in the R-IEKF.
 - **The R-IEKF's yaw σ still falls, to 0.61–0.94 of the anchor.** Its own rest update does it: with
