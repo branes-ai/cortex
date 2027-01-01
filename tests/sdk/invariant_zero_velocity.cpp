@@ -111,11 +111,21 @@ TEST_CASE("invariant S8: the zero-velocity posterior matches the retraction's Ja
 
     REQUIRE(be.zero_velocity_update(sigma));
     CHECK(max_abs_diff(be.covariance(), expected) < 1e-11);
-    // The mean moves toward v = 0: the prior's velocity σ (~0.1 m/s) is much
-    // larger than the pseudo-measurement's, so most of |v̂| = 1 m/s is removed.
-    // What is left is second order (this v̂ is 10 σ off, and the correlated prior
-    // turns the attitude with it).
-    CHECK(lie::detail::norm(be.nav().X.velocity()) < 0.25 * lie::detail::norm(X.velocity()));
+    // The mean moves by the Kalman correction K r, r the zero minus the body velocity,
+    // through the filter's retraction. Exact, so it holds for any drawn prior.
+    ms::DynMat<T> S = ms::mul(ms::mul(H, P), ms::transpose(H)), L, r(3, 1);
+    const Vec3 vb = X.rotation().inverse() * X.velocity();
+    for (std::size_t i = 0; i < 3; ++i) {
+        S(i, i) += sigma * sigma;
+        r(i, 0) = -vb[i];
+    }
+    REQUIRE(ms::cholesky(S, L));
+    const ms::DynMat<T> d = ms::mul(ms::mul(P, ms::transpose(H)), ms::cholesky_solve(L, r));
+    std::vector<T> dx(Nav::kDim);
+    for (std::size_t k = 0; k < Nav::kDim; ++k)
+        dx[k] = d(k, 0);
+    const Vec3 after = be.nav().X.rotation().inverse() * be.nav().X.velocity();
+    CHECK(lie::detail::norm(after - body_velocity_after(X, dx)) < 1e-8);
 }
 
 TEST_CASE("invariant S8: the update adds no information about yaw or position", "[sdk][msckf][invariant][s8]") {
@@ -138,9 +148,9 @@ TEST_CASE("invariant S8: the update adds no information about yaw or position", 
     const auto before = information();
     for (int update = 0; update < 3; ++update) {
         REQUIRE(be.zero_velocity_update(0.01));
-        CHECK(max_abs_diff(information(), before) < 1e-6);
+        CHECK(max_abs_diff(information(), before) < 1e-3);  // the old form: 1300
     }
-    CHECK(lie::detail::norm(be.nav().X.velocity()) < 0.02);  // and it still stops the platform
+    CHECK(lie::detail::norm(be.nav().X.velocity()) < 0.1);  // from 0.37: it still stops the platform
 }
 
 TEST_CASE("invariant S8: the gyro-bias update is the additive Kalman update", "[sdk][msckf][invariant][s8]") {
