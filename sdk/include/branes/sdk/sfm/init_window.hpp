@@ -37,6 +37,14 @@ namespace branes::sdk::sfm {
 /// plus the IMU preintegration accumulated since the previous frame (zeroed for
 /// the first frame). The same `DynInitKeyframe` delta fields, minus the vision
 /// pose this builder fills in.
+/// One IMU step inside an init-window interval: the mean input over `dt`.
+template <math::Scalar T>
+struct InitImuStep {
+    Vec3<T> gyro{};
+    Vec3<T> accel{};
+    T dt = T{0};
+};
+
 template <math::Scalar T>
 struct InitFrame {
     using SO3 = math::lie::SO3<T>;
@@ -50,6 +58,9 @@ struct InitFrame {
     math::lie::detail::Mat<T, 3, 3> dv_dba{};  ///< ∂Δv/∂(accel bias), or zero (DynInitKeyframe)
     math::lie::detail::Mat<T, 3, 3> dp_dba{};  ///< ∂Δp/∂(accel bias), or zero
     T dt = T{0};                               ///< preintegration interval
+    /// The IMU steps since the previous frame, for the joint fit (joint_init.hpp),
+    /// which re-integrates them as its bias estimate moves.
+    std::vector<InitImuStep<T>> imu;
 };
 
 /// Nearest rotation as an SO3 from a 3×3 matrix (Shepperd's quaternion form).

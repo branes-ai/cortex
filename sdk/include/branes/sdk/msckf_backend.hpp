@@ -179,6 +179,8 @@ public:
         rest_bias_.reset();
         init_frames_.clear();
         init_preint_ = ImuPreintegrator<T>{};
+        init_steps_.clear();
+        init_clock_ = 0.0;
         init_have_imu_t_ = false;
         init_last_imu_t_ = 0.0;
         tracks_.clear();
@@ -199,6 +201,7 @@ public:
                 if (dt > 0.0)
                     init_preint_.integrate(gyro, accel, static_cast<T>(dt));
             }
+            step_init_imu(gyro, accel, imu.timestamp_s);
             init_last_imu_t_ = imu.timestamp_s;
             init_have_imu_t_ = true;
             remember_sample(gyro, accel, imu.timestamp_s);  // the first interval after the seed starts from it
@@ -242,6 +245,12 @@ public:
             // would corrupt the SfM + preintegration window (the post-init path
             // guards this too).
             if (!init_frames_.empty() && !(timestamp_s > init_frames_.back().timestamp))
+                return;
+            // The joint fit needs its window in seconds, not frames: a fast
+            // camera's extra frames are left out, and their IMU steps go to
+            // the next one kept.
+            if (config_.joint_dynamic_init && !init_frames_.empty() &&
+                timestamp_s - init_frames_.back().timestamp < kJointFrameSpacing)
                 return;
             // Buffer the frame for the dynamic-init SfM window and attempt the
             // visual-inertial alignment once enough frames have accumulated.
@@ -593,6 +602,10 @@ private:
     // the per-frame init retry (a two-view solve + one PnP per later frame)
     // stays cheap if dynamic init keeps declining until the timeout.
     static constexpr std::size_t kMaxDynFrames = 20;  ///< ~1 s @ 20 Hz
+    /// The shortest window the joint fit takes (s): 20 frames of a 20 Hz camera.
+    static constexpr double kJointWindow = 0.94;
+    /// The closest its frames are (s), so that a full buffer always spans it.
+    static constexpr double kJointFrameSpacing = kJointWindow / static_cast<double>(kMaxDynFrames - 1);
 
     static std::vector<Extrinsics> extrinsics_of(const std::vector<CameraCalibration>& cams) {
         std::vector<Extrinsics> e;
@@ -710,6 +723,20 @@ private:
         init_frames_.clear();
     }
 
+    // The IMU step from the init clock (the last sample or image time) to this
+    // sample, as the mean of its ends, for the joint fit. Called before
+    // remember_sample, so last_* is still the previous sample.
+    void step_init_imu(const DVec3& gyro, const DVec3& accel, double t) {
+        if (have_sample_ && t > init_clock_) {
+            const DVec3 g0 = msckf::interpolate_sample(last_sample_t_, last_gyro_, t, gyro, init_clock_);
+            const DVec3 a0 = msckf::interpolate_sample(last_sample_t_, last_accel_, t, accel, init_clock_);
+            init_steps_.push_back(
+                {(g0 + gyro) * (T{1} / T{2}), (a0 + accel) * (T{1} / T{2}), static_cast<T>(t - init_clock_)});
+        }
+        if (!have_sample_ || t > init_clock_)
+            init_clock_ = t;
+    }
+
     // Record one init-window camera frame (camera 0 only — the bootstrap is
     // single-camera) with its normalized observations and the IMU
     // preintegration accumulated since the previous frame, then reset the
@@ -737,6 +764,13 @@ private:
             frame.dt = init_preint_.delta_time();
         }
         init_preint_ = ImuPreintegrator<T>{};  // start the next interval
+        // Hold the last sample to the image time; the next step starts there.
+        if (have_sample_ && t > init_clock_) {
+            init_steps_.push_back({last_gyro_, last_accel_, static_cast<T>(t - init_clock_)});
+            init_clock_ = t;
+        }
+        frame.imu = std::move(init_steps_);
+        init_steps_.clear();
         init_frames_.push_back(std::move(frame));
         while (init_frames_.size() > kMaxDynFrames)
             init_frames_.erase(init_frames_.begin());
@@ -750,6 +784,11 @@ private:
         if (init_frames_.size() < kMinDynFrames)
             return;
         ++init_diag_.dyn_attempts;
+        if (config_.joint_dynamic_init) {
+            if (t - init_frames_.front().timestamp >= kJointWindow)
+                try_joint_init(t);
+            return;
+        }
         const auto win = sfm::build_init_window<T>(
             std::span<const sfm::InitFrame<T>>{init_frames_}, cameras_[0].extrinsics, init_window_opts_);
         // The attempt, as the S1 tap sees it: reported before a successful
@@ -782,6 +821,51 @@ private:
         if (!r.success)
             return;
         apply_dynamic_init(r, win, t);
+    }
+
+    // The joint fit of the tracks and the IMU over the window (#628). It says how
+    // well it knows the velocity, so a window that does not determine it is
+    // declined and the next frame tries again. Only a window of kJointWindow
+    // is fitted: real tracks and a real IMU carry errors the fit's noise model
+    // does not have, so over half of it the covariance passes seeds it should
+    // not. From 59 starts on EuRoC, windows from 10 frames on left three filters
+    // over 0.5 m/s off after 10 s, and windows of 20 frames none.
+    void try_joint_init(double t) {
+        sfm::JointInitOptions<T> o;
+        o.track_sigma = init_track_sigma_;
+        o.gravity = static_cast<T>(config_.gravity_magnitude);
+        o.gyro_noise_density = static_cast<T>(config_.gyro_noise_density);
+        o.accel_noise_density = static_cast<T>(config_.accel_noise_density);
+        o.gyro_bias_sigma = kInitialSigma();
+        o.yaw_sigma = kInitialSigma();
+        if (config_.accel_bias_prior_sigma > 0.0)
+            o.accel_bias_sigma = static_cast<T>(config_.accel_bias_prior_sigma);
+        std::optional<msckf::PixelNoise<T>> noise;
+        if (config_.noise_through_distortion)
+            if constexpr (requires { cameras_[0].intrinsics.radtan(); }) {
+                noise = msckf::PixelNoise<T>{cameras_[0].intrinsics.radtan(),
+                                             cameras_[0].intrinsics.fy() / cameras_[0].intrinsics.fx()};
+                o.noise = &*noise;
+            }
+        const auto r = sfm::joint_init<T>(std::span<const sfm::InitFrame<T>>{init_frames_}, cameras_[0].extrinsics, o);
+        if (r.tracks > 0) {
+            ++init_diag_.dyn_window_builds;
+            init_diag_.dyn_best_keyframes =
+                std::max(init_diag_.dyn_best_keyframes, static_cast<int>(init_frames_.size()));
+            init_diag_.dyn_best_metric_motion = std::max(init_diag_.dyn_best_metric_motion,
+                                                         static_cast<double>(math::lie::detail::norm(r.displacement)));
+        }
+        if (!r.success)
+            return;
+        auto s = fresh_state();
+        if (!msckf::stages::s1_initialization::seed_from_joint_fit(
+                s, r, t, std::span<const DVec3>{init_accel_}, init_diag_))
+            return;
+        state_ = std::move(s);
+        init_diag_.dyn_keyframes = static_cast<int>(init_frames_.size());
+        init_diag_.dyn_t_first = init_frames_.front().timestamp;
+        init_diag_.dyn_t_last = init_frames_.back().timestamp;
+        finish_init(t);
     }
 
     // S1: seed a fresh state from a successful dynamic visual-inertial
@@ -997,6 +1081,8 @@ private:
     T init_track_sigma_{};                                 ///< init_track_sigma_px in camera 0's normalized units
     sfm::InitWindowOptions<T> init_window_opts_{};         ///< SfM gates from it (#500)
     ImuPreintegrator<T> init_preint_{};
+    std::vector<sfm::InitImuStep<T>> init_steps_;  ///< the IMU steps since the last buffered frame (joint fit)
+    double init_clock_ = 0.0;                      ///< the time they reach
     bool init_have_imu_t_ = false;
     double init_last_imu_t_ = 0.0;
 

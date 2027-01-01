@@ -43,6 +43,7 @@ Backend make_backend(bool prefer_dynamic_init = false) {
     sdk::VioConfig cfg;
     cfg.max_slam_landmarks = 0;  // S7 has no stage tap
     cfg.prefer_dynamic_init = prefer_dynamic_init;
+    cfg.joint_dynamic_init = false;  // the S1 tap records the two-step path's SfM window
     be.initialize(cfg);
     return be;
 }

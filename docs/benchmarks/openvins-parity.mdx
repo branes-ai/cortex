@@ -14,15 +14,17 @@ stage of the pipeline and says where that came from.
 
 | Median over the 11 sequences | Before | Now | OpenVINS mono |
 |---|---:|---:|---:|
-| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.90×** | 1 |
+| Window 4-DoF ATE ÷ OpenVINS mono | 2.6× | **0.91×** | 1 |
 | Worst sequence, same ratio | 4.4× | **1.2×** | 1 |
-| Translation RPE ÷ OpenVINS mono | — | 1.02× | 1 |
-| Rotation RPE | 1.57° | 1.11° | 1.07° |
+| Translation RPE ÷ OpenVINS mono | — | 1.03× | 1 |
+| Rotation RPE | 1.57° | 0.97° | 1.07° |
 
 What each part is worth, measured by taking it out. This table was measured at
 a0e08f5, before review tightened the S8 image test and a KLT border case; that moved
-one sequence (MH_02, 0.8× to 1.1×) and with it the median, from 0.91× to 1.05×, and
-before the KLT allowed for brightness, which took it to 0.90×:
+one sequence (MH_02, 0.8× to 1.1×) and with it the median, from 0.91× to 1.05×,
+before the KLT allowed for brightness, which took it to 0.90×, and before the
+[S1](#s1-a-moving-start-that-said-nearly-still) and
+[S8](#s8-a-rest-that-turned-the-drone) fixes of <Issue id={628} />:
 
 | Taken out | Median ATE ratio | Worst sequence |
 |---|---:|---:|
@@ -46,7 +48,7 @@ because the filter is measurably inconsistent without it
   - These settings were chosen on the same 11 sequences they are scored on. No
     held-out dataset has been run.
   - Changes that should not matter move the median by about ±0.1×: 10, 11 and 14
-    clones give 0.96×, 0.90× and 0.99× (at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
+    clones give 0.91×, 0.91× and 0.99× (0.96×, 0.90× and 0.99× before <Issue id={628} />; at a0e08f5, 10, 11, 13, 14 and 15 gave 0.89×,
     0.91×, 0.80×, 1.03× and 1.04×). On MH_02, S8 holding 184 frames instead of 185
     is enough to go from 0.8× to 1.1×. A smaller difference says nothing.
   - OpenVINS's own numbers are the recorded aggregates of the unmodified binary.
@@ -60,14 +62,14 @@ because the filter is measurably inconsistent without it
 | Stage | Against the published method | Share of the gap on EuRoC |
 |---|---|---|
 | S0 sensor model | same model; the **noise** ignored the distortion | not measurable; a consistency fault, fixed |
-| S1 initialization | different method; one known failure on a moving start | none on the shipped path; **open** |
+| S1 initialization | the scale of a moving start was biased toward zero | none on EuRoC's score; one divergence on the gate, fixed |
 | S2 propagation | no first estimates in Φ | with S3 and S6, fixed |
 | S3 augmentation | the clone's first estimate was not kept | with S2 and S6, fixed |
 | S4 front end | no forward-backward check, no RANSAC, three pyramid levels | large, fixed; what is left on V1_02 and V1_03 is not explained |
 | S5 triangulation | no parallax gate, like before | none; a gate was tried and removed |
 | S6 update | `R` 4.6× too wide; no first estimates in H | **the largest**, fixed |
 | S7 SLAM features | missing | large, fixed (MSCKF backend only) |
-| S8 zero velocity | present since <Issue id={600} />; track noise hid the rest | none on EuRoC; a fault at 1 px of noise, fixed |
+| S8 zero velocity | present since <Issue id={600} />; track noise hid the rest | none in ATE; a fault at 1 px of noise and false yaw information at rest, both fixed |
 | S9 marginalization | exact | none |
 | S10 calibration | extrinsics only; no intrinsics, no time offset (<Issue id={332} />) | **none on EuRoC**; a missing feature |
 
@@ -344,16 +346,83 @@ end at 0.004 m/s instead of 0.72 m/s, and a slow motion of 0.6 px per frame is n
 taken for a rest. `tests/sdk/zero_velocity.cpp`: 2 px in the last frame alone is not either, nor is a
 2 px shake that reverses every frame.
 
-## S1: one failure left
+## S1: a moving start that said "nearly still"
 
-After that, 1 of the gate's 66 matched runs diverges, in both
-backends: MH_04, 1 px, seed 2. The drone is already moving at 0.4 m/s when the filter
-starts, and the seed says it is nearly still. The filter then explains the missing
-motion by tilt. A wider prior for the seed's velocity (0.3, 0.5 and 1 m/s) moved the
-divergence to MH_01 instead of removing it, so it was not kept. Forcing the dynamic
-alignment on every sequence makes V1_02 and V1_03 diverge on real data. Both say the
-same: **the dynamic alignment is the weakest part that is left**. EuRoC's score does not
-show it, because by default only MH_01 and MH_02 start with it, and it works there.
+**What.** After all that, 1 of the gate's 66 matched runs still diverged, in both backends:
+MH_04, 1 px, seed 2. The drone was moving at 0.4 m/s when the filter started, and the seed
+said it was nearly still. The filter then explained the missing motion by tilt. Forcing the
+dynamic start on every sequence also made V1_02 and V1_03 diverge on real data.
+
+**Why.** S1 took the camera poses from the images first, up to scale, and then fitted the
+scale to the IMU by linear least squares. That takes the poses as exact. They are not, and
+noise in a regressor pulls its coefficient toward zero. At 1 px of track noise the scale came
+out at 0.23 of the true one (median).
+
+**Fix.** One maximum-likelihood fit of the tracks and the IMU over about a second
+(<Issue id={628} />; Dong-Si & Mourikis 2012; Martinelli 2014). Gravity is known, so there is no
+scale to estimate, and the fit's own covariance seeds the filter. A window that does not
+determine the velocity is declined ([S1](../pipeline/stages/s1-initialization.mdx)).
+
+| | Two steps | One fit |
+|---|---:|---:|
+| Seed velocity error, 1 px, median | 0.43 m/s | 0.03 m/s |
+| MH_04, 1 px, seed 2, MSCKF | 956 m | 0.024 m |
+| the same, R-IEKF | 1416 m | 0.040 m |
+| Starts on real images more than 0.5 m/s off after 10 s | 4 of 41 | 0 of 59 |
+
+A wider prior for the old seed's velocity (0.3, 0.5 and 1 m/s) only moved the divergence to
+MH_01.
+
+**A window at constant velocity has no scale.** Review of the first version found that it accepted
+one: the weak first guess at each landmark's depth, counted once per track, passed for a
+measurement. In a scene four times as deep as the guess, 28 of 30 simulated windows at 0.8 m/s were
+accepted with a median error of 0.59 m/s. Now none of the test's are
+([S1](../pipeline/stages/s1-initialization.mdx#when-it-declines)).
+
+**Tests.** `tests/sdk/joint_init.cpp`: on the same noisy tracks the fit recovers 1.00 of the
+true speed, the two steps 0.43. `tests/sdk/msckf_dynamic_init.cpp` starts in motion at 10, 20
+and 67 Hz.
+
+## S8: a rest that turned the drone
+
+**What.** MH_02's rotation RPE over the whole run was 3.9°, and it looked like a bad start,
+since MH_02 starts in motion. The start was fine. Between 27 and 40 s the drone rests on the
+ground, and there the filter's heading jumped seven times, 11° in all, while the ground truth
+stood still.
+
+**Why.** S8 wrote "the velocity is zero" in the world frame. The world velocity turns with the
+heading, so at an estimate that is not exactly zero the update claims to have measured the
+heading: $|\hat{\mathbf{z}}\times\hat{\mathbf{v}}|^2/\sigma^2$ of yaw information, every frame.
+
+**Fix.** The same statement about the *body* velocity, which does not depend on the heading,
+with the Jacobian at the first estimate
+([S8](../pipeline/stages/s8-zero-velocity.mdx#zero-velocity-says-nothing-about-heading)).
+
+**What each fix is worth.** Measured one at a time:
+
+| | neither | S1 only | S8 only | both |
+|---|---:|---:|---:|---:|
+| Median ATE ratio, 11 clones | 0.90× | 0.90× | 0.91× | 0.91× |
+| Median rotation RPE, 11 clones | 1.11° | 1.11° | 0.97° | 0.97° |
+| MH_02 rotation RPE, whole run, 11 clones | 3.9° | 3.9° | 0.80° | 0.80° |
+| MH_02 ATE, whole run, 11 clones | 0.137 m | 0.159 m | 0.167 m | 0.166 m |
+| Gate, MSCKF: matched runs that diverge | 1 | 0 | 0 | 0 |
+| Gate, R-IEKF: the same | 1 | 0 | 1 | 0 |
+| Gate, MSCKF: MH_03 runs with the wide `R` over 10 m | 1 of 6 | 0 of 6 | **5 of 6** | 0 of 6 |
+| Gate, MSCKF: median yaw σ kept | 0.815 | 0.845 | 1.000 | 1.000 |
+| Gate, MSCKF: yaw σ kept on MH_03 | 0.07–0.38 | 0.68–0.96 | 0.98–1.00 | 1.00 |
+
+Both are needed: a moving start that seeds the wrong velocity is not rescued by an honest rest
+update, and a good start does not stop the heading from turning at rest. (The R-IEKF has its
+own rest update, so "S8 only" is the old filter there.) "S1 only" was measured before the fit
+learned to decline constant velocity, a change that moved only MH_01 and MH_02 on real images,
+and MH_01 the most: its window ATE at 11 clones went from 0.091 to 0.105 m.
+
+**What it costs.** MH_02's position error over the whole run rises, and at 14 clones MH_04 goes
+from 0.157 to 0.181 m with the S8 fix (at 11 clones it does not rise). The median does not move.
+
+**Test.** `tests/sdk/zero_velocity.cpp`, "S8 adds no information about yaw or position": one old
+update took the yaw information from 613 to 1913 rad⁻²; three new ones leave it at 613.
 
 ## S6d: α = 0.01
 
@@ -384,9 +453,10 @@ five on the fast sequences. The missing states stay open as <Issue id={332} />.
 ## What is still open
 
 - V1_02, at 1.1× to 1.2×.
-- The dynamic alignment of a moving start ([S1](#s1-one-failure-left)). On MH_02 the
-  whole-run rotation RPE is 3.9°, almost all of it before the compared window.
+- On real images the fit that seeds a moving start is two to three times more certain of
+  its velocity than it should be ([S1](#s1-a-moving-start-that-said-nearly-still)).
 - S7 for the R-IEKF, which is at 1.36× without it.
-- Yaw σ on the gate's MH_03 draws falls to 0.07–0.38 of its start in the MSCKF and 0.04–0.21 in the
-  R-IEKF. The cause is not known.
+- The R-IEKF's own rest update still poses v = 0 in the world frame, and it is what lowers that
+  filter's yaw σ: on V1_01, V2_01, V2_02 and MH_01 the gate keeps 0.61–0.85 of it, and 1.00 with
+  the update off. It cannot simply go: without it one of those 24 matched runs diverges.
 - A dataset that none of this was tuned on.

@@ -46,7 +46,8 @@ struct VioConfig {
     /// A static window measures tilt and horizontal bias only as one sum, so
     /// the seed's P₀ correlates them (σ_tilt ≈ σ_ba / g) and the filter learns
     /// the bias as the platform rotates. 0.2 puts EuRoC's largest ground-truth
-    /// bias (V1_01, 0.55 m/s²) inside 3σ. 0 restores the isotropic P₀.
+    /// bias (V1_01, 0.55 m/s²) inside 3σ. 0 restores the isotropic P₀
+    /// of a static seed; the joint dynamic fit then keeps its own prior (0.2).
     double accel_bias_prior_sigma = 0.2;
     /// Visual measurement σ in normalized image coordinates — the MSCKF camera
     /// update's R. The default is 1 px at EuRoC's focal length (458 px); the
@@ -121,6 +122,12 @@ struct VioConfig {
     /// dynamic-init path be exercised on sequences that happen to contain an
     /// early quiet moment. The gravity-only timeout fallback still applies.
     bool prefer_dynamic_init = false;
+    /// Dynamic init by one maximum-likelihood fit of the tracks and the IMU
+    /// (sfm/joint_init.hpp, #628), which also gives the seed's covariance. Off:
+    /// structure from motion first, then a linear alignment with the IMU, whose
+    /// scale is biased low by the noise in the SfM poses. Kept for comparison
+    /// and for the S1 bench's captures, which record that path's window.
+    bool joint_dynamic_init = true;
     /// Feature-track noise (pixels, per image coordinate) that the dynamic
     /// init's SfM window gates its RANSAC on (#500). Converted to normalized
     /// units through camera 0's focal length. Kept apart from

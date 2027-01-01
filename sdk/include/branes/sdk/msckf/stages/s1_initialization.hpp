@@ -5,6 +5,7 @@
 //
 //   seed_from_imu(state, init result, t, accel window, prior)     → (state', diagnostics)
 //   seed_from_alignment(state, VI alignment, SfM window, t, ...)  → (state', diagnostics)
+//   seed_from_joint_fit(state, joint fit, t, ...)                 → (state', diagnostics), P₀ from the fit (#628)
 //   tilt_bias_prior(accel window, method, σ_ba, ...)              → what a static window determines (#609)
 //
 // Seeds a fresh filter state from a resolved initialization: the static /
@@ -22,6 +23,7 @@
 #include <branes/sdk/imu_init.hpp>
 #include <branes/sdk/msckf/state.hpp>
 #include <branes/sdk/sfm/init_window.hpp>
+#include <branes/sdk/sfm/joint_init.hpp>
 
 #include <cstddef>
 #include <span>
@@ -98,6 +100,9 @@ struct InitDiagnostics {
     // VI-solved gravity DIRECTION is wrong (under-observable on a low-excitation
     // window), injecting phantom horizontal gravity → divergence.
     double dyn_tilt_vs_accel_deg = 0.0;
+    /// The joint fit's velocity σ along its worst axis (m/s, #628); 0 for the
+    /// two-step alignment, which has none.
+    double dyn_velocity_sigma = 0.0;
 };
 
 namespace msckf::stages::s1_initialization {
@@ -179,6 +184,40 @@ template <math::Scalar T>
     return p;
 }
 
+/// Replace the 15 × 15 IMU block of a fresh state's covariance with `M`, for
+/// either covariance representation. `s` must have no clones and no IMU–calibration
+/// cross-covariance. Returns false, leaving `s` as it was, when `M` is not
+/// positive-definite.
+template <math::Scalar T, class Cov>
+bool replace_imu_covariance(State<T, Cov>& s, const DynMat<T>& M) {
+    constexpr std::size_t n = State<T, Cov>::kImuDim;
+    const DynMat<T> P = s.covariance();
+    DynMat<T> cur(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j)
+            cur(i, j) = P(i, j);
+    // P' = G P Gᵀ with G = L_M · L_cur⁻¹ on the IMU block, identity elsewhere.
+    DynMat<T> Lm, Lc;
+    if (!cholesky(M, Lm) || !cholesky(cur, Lc))
+        return false;
+    DynMat<T> Lci(n, n);  // L_cur⁻¹ by forward substitution, column by column
+    for (std::size_t c = 0; c < n; ++c) {
+        for (std::size_t i = c; i < n; ++i) {
+            T acc = i == c ? T{1} : T{0};
+            for (std::size_t k = c; k < i; ++k)
+                acc = acc - Lc(i, k) * Lci(k, c);
+            Lci(i, c) = acc / Lc(i, i);
+        }
+    }
+    const DynMat<T> Gi = mul(Lm, Lci);
+    DynMat<T> G = DynMat<T>::identity(s.cov.dim());
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j)
+            G(i, j) = Gi(i, j);
+    s.cov.transform(G);
+    return true;
+}
+
 /// Rewrite the attitude and accelerometer-bias blocks of a fresh state's prior
 /// with `prior`, about the seed's body "up" û = R̂ᵀe_z (see TiltBiasPrior). The
 /// yaw variance and every other block are kept. `s` must be fresh: no clones,
@@ -195,10 +234,10 @@ bool apply_tilt_bias_prior(State<T, Cov>& s, T gravity_magnitude, const TiltBias
     const auto u = s.R.inverse() * ez;
     const auto ux = ld::hat(u);
     const DynMat<T> P = s.covariance();
-    DynMat<T> cur(n, n), M(n, n);
+    DynMat<T> M(n, n);
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = 0; j < n; ++j)
-            cur(i, j) = M(i, j) = P(i, j);
+            M(i, j) = P(i, j);
     T yaw2{0};  // the yaw variance ûᵀ P_θθ û, kept
     for (std::size_t i = 0; i < 3; ++i)
         for (std::size_t j = 0; j < 3; ++j)
@@ -226,26 +265,7 @@ bool apply_tilt_bias_prior(State<T, Cov>& s, T gravity_magnitude, const TiltBias
             }
         }
     }
-    // P' = G P Gᵀ with G = L_M · L_cur⁻¹ on the IMU block, identity elsewhere.
-    DynMat<T> Lm, Lc;
-    if (!cholesky(M, Lm) || !cholesky(cur, Lc))
-        return false;
-    DynMat<T> Lci(n, n);  // L_cur⁻¹ by forward substitution, column by column
-    for (std::size_t c = 0; c < n; ++c) {
-        for (std::size_t i = c; i < n; ++i) {
-            T acc = i == c ? T{1} : T{0};
-            for (std::size_t k = c; k < i; ++k)
-                acc = acc - Lc(i, k) * Lci(k, c);
-            Lci(i, c) = acc / Lc(i, i);
-        }
-    }
-    const DynMat<T> Gi = mul(Lm, Lci);
-    DynMat<T> G = DynMat<T>::identity(s.cov.dim());
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j)
-            G(i, j) = Gi(i, j);
-    s.cov.transform(G);
-    return true;
+    return replace_imu_covariance(s, M);
 }
 
 /// Seed `s` (a fresh state) from an IMU-only initialization — static, gravity
@@ -353,6 +373,59 @@ void seed_from_alignment(State<T, Cov>& s,
     diag.dyn_scale = static_cast<double>(r.scale);
     diag.dyn_seed_speed = static_cast<double>(math::lie::detail::norm(s.v));
     diag.dyn_keyframes = static_cast<int>(win.keyframes.size());
+}
+
+/// Seed `s` (a fresh state) from the joint fit of the init window (#628): attitude,
+/// velocity and both biases at the last frame, with the fit's own covariance.
+/// Position is the origin and keeps the fresh state's σ, a gauge like yaw. Returns
+/// false, leaving `s` as it was, when that covariance is not positive-definite.
+template <math::Scalar T, class Cov>
+bool seed_from_joint_fit(State<T, Cov>& s,
+                         const sfm::JointInitResult<T>& r,
+                         double t,
+                         std::span<const math::lie::detail::Vec<T, 3>> accel_window,
+                         InitDiagnostics<T>& diag) {
+    namespace ld = math::lie::detail;
+    using St = State<T, Cov>;
+    using DVec3 = ld::Vec<T, 3>;
+    constexpr std::size_t n = St::kImuDim;
+    const DynMat<T> P = s.covariance();
+    DynMat<T> M(n, n);
+    for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+            M(St::kPos + i, St::kPos + j) = P(St::kPos + i, St::kPos + j);
+    constexpr std::size_t at[4] = {St::kTheta, St::kVel, St::kBg, St::kBa};  // the fit's block order
+    for (std::size_t a = 0; a < 4; ++a)
+        for (std::size_t b = 0; b < 4; ++b)
+            for (std::size_t i = 0; i < 3; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    M(at[a] + i, at[b] + j) = r.covariance(3 * a + i, 3 * b + j);
+    if (!replace_imu_covariance(s, M))
+        return false;
+    s.R = r.R_world_imu;
+    s.v = r.velocity;
+    s.bg = r.gyro_bias;
+    s.ba = r.accel_bias;
+    s.timestamp = t;
+
+    diag.method = InitMethod::Dynamic;
+    diag.t_s = t;
+    diag.up_body = s.R.inverse() * DVec3{{T{0}, T{0}, T{1}}};
+    diag.gravity_residual = 0.0;  // |g| is given, not estimated
+    diag.gyro_bias = r.gyro_bias;
+    diag.accel_bias = r.accel_bias;
+    diag.dyn_scale = 1.0;  // metric by construction
+    diag.dyn_vision_span = static_cast<double>(ld::norm(r.displacement));
+    diag.dyn_seed_speed = static_cast<double>(ld::norm(s.v));
+    diag.dyn_velocity_sigma = static_cast<double>(r.velocity_sigma);
+    DVec3 am{};
+    for (const auto& a : accel_window)
+        am = am + a;
+    if (ld::norm(am) > T{0})
+        diag.dyn_tilt_vs_accel_deg =
+            static_cast<double>(ld::atan2_(ld::norm(ld::cross(am, diag.up_body)), ld::dot(am, diag.up_body))) * 180.0 /
+            3.14159265358979323846;
+    return true;
 }
 
 }  // namespace msckf::stages::s1_initialization

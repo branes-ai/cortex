@@ -234,12 +234,17 @@ directions.
   and plot recovered-scale error vs excitation; locate the observability cliff. This tells you
   where init *should* refuse to fire (and whether yours refuses or returns a confident wrong answer).
 
-**cortex.** `imu_init.hpp` (`try_static`, `try_gravity_align`, `try_dynamic`); SfM bootstrap in
+**cortex.** Static and gravity-aligned starts: `imu_init.hpp` (`try_static`, `try_gravity_align`).
+A moving start since #628: `sfm/joint_init.hpp`, one maximum-likelihood fit of the tracks and the IMU
+over 0.94 s, which has no scale unknown, seeds `P` with its own covariance and declines a window that
+leaves the body-frame velocity σ above 0.1 m/s or the scale undetermined. It replaces the linear system above, whose scale is biased toward
+zero by the noise in the SfM positions ([S1](stages/s1-initialization.mdx)). That two-step path is
+kept behind `VioConfig::joint_dynamic_init = false`: `try_dynamic`, with the SfM bootstrap in
 `sfm/two_view.hpp`, `sfm/pnp.hpp`, `sfm/init_window.hpp`, refined by `sfm/bundle_adjust.hpp`. The
 window's RANSAC gates come from `VioConfig::init_track_sigma_px` (#500) and the alignment estimates
 the accelerometer bias (#501); with `prefer_dynamic_init` over the first 30 s of EuRoC it aligns on
-9 of 11 sequences, with a median scale error of 3.6% against ground truth. **Candidate divergence:** verify initial `P` carries large
-yaw / accel-bias / scale variance; an over-tight init `P` is a first-frame over-confidence source.
+9 of 11 sequences, with a median scale error of 3.6% against ground truth. **Candidate divergence:** verify initial `P` carries a large
+yaw variance; an over-tight init `P` is a first-frame over-confidence source.
 
 ---
 
@@ -549,7 +554,8 @@ must not false-positive during slow motion (would inject a wrong `v=0` constrain
 **cortex.** `msckf/stages/s8_zero_velocity.hpp` (#600), on by default
 (`VioConfig::zero_velocity_update`). The detector requires both the IMU's test (the gyro rate
 variation below a 20 Hz low-pass, ≤ 0.008 rad/s over 0.25 s) and the image's (median feature
-displacement over 5 frames, less what they scatter in one frame about their common motion, ≤ 1 px). At rest the backend applies `v = 0` (σ 0.01 m/s) each frame,
+displacement over 5 frames, less what they scatter in one frame about their common motion, ≤ 1 px). At rest the backend applies `v = 0` (σ 0.01 m/s) each frame, posed in the
+body frame so that it carries no yaw information (#628),
 `b_g = ω̄` (σ 0.001 rad/s) once per 0.25 s IMU window, and adds no clone. On the 11 EuRoC sequences
 the #600 version, before the noise was subtracted, fired at none of the 24,353 frames whose ground truth moves faster than 0.05 m/s, and at
 47–78 % of the frames at rest; that is a measurement on those runs, not a guarantee. The ROC and static-drift probes listed
