@@ -53,6 +53,10 @@ TEST_CASE("the backend bootstraps a moving start via dynamic VI init", "[sdk][ms
     // exact (#500). On this gentle motion 1e-3 would leave the
     // velocity's σ at 0.2 m/s, more than the joint fit accepts (#628).
     cfg.init_track_sigma_px = 3e-5;
+    // The IMU is exact too. With the default noise and tracks this good, the fit
+    // knows that the IMU's noise alone leaves the velocity too uncertain.
+    cfg.gyro_noise_density = 1e-6;
+    cfg.accel_noise_density = 1e-5;
     cfg.zupt_max_disparity_px = 2e-3;  // likewise S8's stillness bound (#600)
     backend.initialize(cfg);
 

@@ -189,7 +189,7 @@ nodes:
     optional: true
     title: Invariant zero-velocity update
     does: >-
-      at rest → v = 0 in the invariant error (H_θ = −[v̂]×, H_ν = I, r = −v̂) and
+      at rest → Rᵀv = 0 in the invariant error (H_θ = 0, H_ν = I, r = −v̂) and
       b_g = ω̄; the frame adds no clone
     reads: [FilterState, ImuSample, TrackDB]
     writes: [FilterState]
@@ -201,11 +201,15 @@ nodes:
     code: sdk/include/branes/sdk/msckf/msckf_invariant_backend.hpp
     tests:
       - {file: tests/sdk/invariant_zero_velocity.cpp, case: "invariant S8: the zero-velocity posterior matches the retraction's Jacobian"}
+      - {file: tests/sdk/invariant_zero_velocity.cpp, case: "invariant S8: the update adds no information about yaw or position"}
       - {file: tests/sdk/invariant_zero_velocity.cpp, case: "invariant S8: the gyro-bias update is the additive Kalman update"}
       - {file: tests/tools/invariant_backend_adapter.cpp, case: "invariant adapter: S8 holds a frame at rest out of the window"}
     status: implemented
-    deviations:
-      - "v = 0 is posed in the world frame, so at v̂ ≠ 0 the update adds yaw information; the base poses it in the body frame since #628"
+    decisions:
+      - question: the frame that v = 0 is posed in
+        chosen: "the body frame, as in the base: Rᵀv ≈ R̂ᵀ(v̂ + ν), so the attitude error drops out; the rows are turned by R̂, which the isotropic σ² allows (#628)"
+        alternatives: ["the world frame: H_θ = −[v̂]×, H_ν = I (#608 to #628)"]
+        reason: "yaw is δθ = ẑ in this error, and the world-frame H is ẑ × v̂ along it, so each update adds |ẑ × v̂|²/σ² of yaw information that nothing measured"
     note: "#608"
 
   - id: online_calib
@@ -278,9 +282,9 @@ system_invariants:
     text: told the true noise, the filter improves and its yaw σ never collapses (EuRoC ideal tracks)
     check: {file: scripts/euroc-consistency.sh}
     status: holds
-    note: "median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.32× vs 0.52×; 0.21× vs 0.48×), passes 3 (0.856; what is lost is the rest update's, 1.00 without it)"
+    note: "median NIS 1.00: passes 1 (0 of 66 diverge, #628), passes 2 (0.29× vs 0.52×; 0.20× vs 0.49×), passes 3 (1.000)"
   - id: accuracy
     text: 4-DoF ATE and rotation RPE within a factor of OpenVINS mono on the 11 EuRoC sequences
     check: {file: scripts/euroc-baseline.sh}
     status: failing
-    note: "ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.18°"
+    note: "ATE median 1.36× OpenVINS mono, worst 2.1× (the MSCKF, which has S7, 0.91×); rotation RPE 1.12°"

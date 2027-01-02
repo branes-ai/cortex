@@ -1,7 +1,7 @@
 {
  "_about": "EuRoC MAV baseline (docs/benchmarks/euroc-baseline.mdx). Aggregate metrics only, scored by tools/traj_eval: ATE in m (4-DoF and SE3 alignment), RPE as the mean over 8/16/24/32/40 m segments (m, deg), start_s and coverage_s in s after the first ground-truth stamp. scripts/euroc-baseline.sh reruns cortex and compares against cortex.run.",
  "cortex": {
-  "commit": "071be8d",
+  "commit": "6851939",
   "binary": "tools/vio_pipeline --source euroc (MSCKF, double stages, full covariance)",
   "date": "2027-01-01"
  },
@@ -15,18 +15,18 @@
    "compare_from_s": 43.823,
    "cortex": {
     "run": {
-     "ate_4dof": 0.1401,
-     "ate_se3": 0.1398,
-     "rpe_trans_m": 0.1925,
-     "rpe_rot_deg": 0.9898,
+     "ate_4dof": 0.1239,
+     "ate_se3": 0.1234,
+     "rpe_trans_m": 0.1865,
+     "rpe_rot_deg": 0.9931,
      "start_s": 0.025,
      "coverage_s": 181.9
     },
     "window": {
-     "ate_4dof": 0.1051,
-     "ate_se3": 0.1041,
-     "rpe_trans_m": 0.141,
-     "rpe_rot_deg": 1.275,
+     "ate_4dof": 0.091,
+     "ate_se3": 0.0897,
+     "rpe_trans_m": 0.1314,
+     "rpe_rot_deg": 1.2504,
      "start_s": 43.825,
      "coverage_s": 138.1
     }
@@ -62,10 +62,10 @@
    "compare_from_s": 38.116,
    "cortex": {
     "run": {
-     "ate_4dof": 0.1659,
-     "ate_se3": 0.1648,
-     "rpe_trans_m": 0.1947,
-     "rpe_rot_deg": 0.8039,
+     "ate_4dof": 0.1662,
+     "ate_se3": 0.165,
+     "rpe_trans_m": 0.1933,
+     "rpe_rot_deg": 0.7908,
      "start_s": 0.065,
      "coverage_s": 149.9
     },
@@ -73,7 +73,7 @@
      "ate_4dof": 0.1517,
      "ate_se3": 0.1463,
      "rpe_trans_m": 0.1826,
-     "rpe_rot_deg": 0.7459,
+     "rpe_rot_deg": 0.7462,
      "start_s": 38.165,
      "coverage_s": 111.8
     }

@@ -22,9 +22,11 @@
 // landmark in inverse depth from its first view. Gravity is known, so scale is
 // metric throughout and there is no scale unknown. Levenberg–Marquardt on the
 // whitened reprojection error, the landmarks eliminated by the Schur complement,
-// leaves a 12 × 12 solve per step, whose inverse at the solution is the seed's
-// covariance. That covariance is carried to the last frame, where the IMU noise
-// over the window is added.
+// leaves a 12 × 12 solve per step, whose inverse at the solution is what the track
+// noise leaves unknown. That covariance is carried to the last frame. The IMU's
+// noise is added to it twice over, through the same linearization: what it does to
+// the state along the window, and how it misleads the fit, which takes the IMU as
+// exact. With good tracks the second is most of the error in the biases.
 //
 // Clean-room from Dong-Si & Mourikis, "Estimator initialization in vision-aided
 // inertial navigation with unknown camera-IMU calibration" (IROS 2012), and
@@ -204,16 +206,17 @@ struct JointInitProblem {
         return out;
     }
 
-    /// The whitened residual of one observation, and with `J` (2×12) and `Q`
-    /// (2×3) its Jacobians in x and in the landmark. False behind the camera.
-    /// The point is carried scaled by ρ, so a landmark at infinity is regular.
-    [[nodiscard]] bool residual(const Point& q,
-                                const Pose& a,
-                                const Pose& f,
-                                const Obs& o,
-                                std::array<T, 2>& r,
-                                std::array<T, 24>* J,
-                                std::array<T, 6>* Q) const {
+    struct Jacobians {
+        std::array<T, 24> x{};                ///< 2×12, in the state at the start
+        std::array<T, 6> point{};             ///< 2×3, in the landmark
+        std::array<T, 12> anchor{}, frame{};  ///< 2×6, in (δθ, δp) of the two poses
+    };
+
+    /// The whitened residual of one observation, and with `J` its Jacobians. False
+    /// behind the camera. The point is carried scaled by ρ, so a landmark at
+    /// infinity is regular.
+    [[nodiscard]] bool
+    residual(const Point& q, const Pose& a, const Pose& f, const Obs& o, std::array<T, 2>& r, Jacobians* J) const {
         const M Ric = extr.R_imu_cam.matrix(), A = ld::transpose(Ric);
         const V m{{q.x, q.y, T{1}}};
         const V da = Ric * m + extr.p_imu_cam * q.rho;                 // in the anchor's body, ×ρ
@@ -238,22 +241,25 @@ struct JointInitProblem {
         const M dm = ARf * Ra * Ric;              // ∂y/∂m
         const V drho = ARf * (Ra * extr.p_imu_cam + (a.p - f.p)) - A * extr.p_imu_cam;
         for (std::size_t i = 0; i < 2; ++i) {
+            for (std::size_t l = 0; l < 3; ++l) {
+                T f_th = T{0}, a_th = T{0}, a_p = T{0}, m_l = T{0};
+                for (std::size_t j = 0; j < 3; ++j) {
+                    f_th += WK[i * 3 + j] * dthf(j, l);
+                    a_th -= WK[i * 3 + j] * dtha(j, l);
+                    a_p += WK[i * 3 + j] * ARf(j, l) * q.rho;
+                    m_l += WK[i * 3 + j] * (l < 2 ? dm(j, l) : drho[j]);
+                }
+                J->frame[i * 6 + l] = f_th;
+                J->frame[i * 6 + 3 + l] = -a_p;
+                J->anchor[i * 6 + l] = a_th;
+                J->anchor[i * 6 + 3 + l] = a_p;
+                J->point[i * 3 + l] = m_l;
+            }
             for (std::size_t k = 0; k < kDim; ++k) {
                 T z = T{0};
-                for (std::size_t j = 0; j < 3; ++j) {
-                    T dy = T{0};
-                    for (std::size_t l = 0; l < 3; ++l)
-                        dy += dthf(j, l) * f.J[l * kDim + k] - dtha(j, l) * a.J[l * kDim + k] +
-                              q.rho * ARf(j, l) * (a.J[(3 + l) * kDim + k] - f.J[(3 + l) * kDim + k]);
-                    z += WK[i * 3 + j] * dy;
-                }
-                (*J)[i * kDim + k] = z;
-            }
-            for (std::size_t k = 0; k < 3; ++k) {
-                T z = T{0};
-                for (std::size_t j = 0; j < 3; ++j)
-                    z += WK[i * 3 + j] * (k < 2 ? dm(j, k) : drho[j]);
-                (*Q)[i * 3 + k] = z;
+                for (std::size_t l = 0; l < 6; ++l)
+                    z += J->frame[i * 6 + l] * f.J[l * kDim + k] + J->anchor[i * 6 + l] * a.J[l * kDim + k];
+                J->x[i * kDim + k] = z;
             }
         }
         return true;
@@ -274,9 +280,8 @@ struct JointInitProblem {
                 if (!o.on)
                     continue;
                 std::array<T, 2> r{};
-                std::array<T, 24> J{};
-                std::array<T, 6> Q{};
-                if (!residual(s.pts[p], a, poses[o.frame], o, r, n ? &J : nullptr, n ? &Q : nullptr)) {
+                Jacobians jac;
+                if (!residual(s.pts[p], a, poses[o.frame], o, r, n ? &jac : nullptr)) {
                     c += T{10000};  // behind the camera: no gradient, but never an improvement
                     continue;
                 }
@@ -284,6 +289,8 @@ struct JointInitProblem {
                 c += huber_cost<T>(r[0] * r[0] + r[1] * r[1], opt.huber, &w);
                 if (n == nullptr)
                     continue;
+                const auto& J = jac.x;
+                const auto& Q = jac.point;
                 for (std::size_t i = 0; i < kDim; ++i) {
                     for (std::size_t j = 0; j < kDim; ++j)
                         n->H(i, j) += w * (J[i] * J[j] + J[kDim + i] * J[kDim + j]);
@@ -386,6 +393,45 @@ struct JointInitProblem {
             }
         }
         return true;
+    }
+
+    /// How the reduced normal equations answer to an error in the trajectory that
+    /// the fit takes as exact: per frame ∂b/∂(δθ, δp), row-major 12×6, with b and
+    /// `Hi` as in `reduce`. An error η in frame f moves the solution by −A⁻¹·B_f·η.
+    [[nodiscard]] std::vector<std::array<T, 72>> trajectory_coupling(const State& s,
+                                                                     const std::vector<Pose>& poses,
+                                                                     const Normal& n,
+                                                                     const std::vector<std::array<T, 9>>& Hi) const {
+        std::vector<std::array<T, 72>> B(poses.size());
+        for (std::size_t p = 0; p < tracks.size(); ++p) {
+            if (!tracks[p].on)
+                continue;
+            std::array<T, 36> W{};  // C·Hi, as in `reduce`
+            for (std::size_t i = 0; i < kDim; ++i)
+                for (std::size_t j = 0; j < 3; ++j)
+                    for (std::size_t k = 0; k < 3; ++k)
+                        W[i * 3 + j] += n.C[p][i * 3 + k] * Hi[p][k * 3 + j];
+            const std::size_t anchor = tracks[p].obs.front().frame;
+            for (const Obs& o : tracks[p].obs) {
+                std::array<T, 2> r{};
+                Jacobians J;
+                if (!o.on || !residual(s.pts[p], poses[anchor], poses[o.frame], o, r, &J))
+                    continue;
+                T w = T{1};
+                (void)huber_cost<T>(r[0] * r[0] + r[1] * r[1], opt.huber, &w);
+                for (std::size_t i = 0; i < kDim; ++i)
+                    for (std::size_t m = 0; m < 2; ++m) {
+                        T e = J.x[m * kDim + i];
+                        for (std::size_t j = 0; j < 3; ++j)
+                            e -= W[i * 3 + j] * J.point[m * 3 + j];
+                        for (std::size_t l = 0; l < 6; ++l) {
+                            B[o.frame][i * 6 + l] += w * e * J.frame[m * 6 + l];
+                            B[anchor][i * 6 + l] += w * e * J.anchor[m * 6 + l];
+                        }
+                    }
+            }
+        }
+        return B;
     }
 
     /// Levenberg–Marquardt from `s`, in place. False if the first system is singular.
@@ -530,7 +576,7 @@ template <math::Scalar T>
             std::size_t views = 0;
             for (auto& o : t.obs) {
                 std::array<T, 2> r{};
-                o.on = prob.residual(s.pts[p], poses[t.obs.front().frame], poses[o.frame], o, r, nullptr, nullptr) &&
+                o.on = prob.residual(s.pts[p], poses[t.obs.front().frame], poses[o.frame], o, r, nullptr) &&
                        r[0] * r[0] + r[1] * r[1] <= T(13.8);  // χ²₂ at 0.1 %
                 views += o.on ? 1 : 0;
                 out.rejected += o.on ? 0 : 1;
@@ -565,7 +611,7 @@ template <math::Scalar T>
         rho.push_back(s.pts[p].rho);
         for (const auto& o : t.obs) {
             std::array<T, 2> r{};
-            if (o.on && prob.residual(s.pts[p], poses[t.obs.front().frame], poses[o.frame], o, r, nullptr, nullptr)) {
+            if (o.on && prob.residual(s.pts[p], poses[t.obs.front().frame], poses[o.frame], o, r, nullptr)) {
                 chi2 += r[0] * r[0] + r[1] * r[1];
                 rows += 2;
             }
@@ -591,55 +637,102 @@ template <math::Scalar T>
     prob.opt.inverse_depth_sigma = opt.inverse_depth_sigma * T{100};
     msckf::DynMat<T> A, b, L;
     std::vector<std::array<T, 9>> Hi;
-    if (!prob.reduce(prob.normal(s, poses), T{0}, A, b, Hi) || !msckf::cholesky(A, L))
+    const auto normal = prob.normal(s, poses);
+    if (!prob.reduce(normal, T{0}, A, b, Hi) || !msckf::cholesky(A, L))
         return out;
     const auto S0 = msckf::cholesky_solve(L, msckf::DynMat<T>::identity(kDim));
+
+    // The IMU steps again, linearized, and where the last frame is.
+    struct Step {
+        Mat3<T> E, Ra;  ///< ∂δθ⁺/∂δθ, and ΔR·[a]×
+        T dt;
+    };
+    std::vector<std::vector<Step>> steps(frames.size());
     ImuPreintegrator<T> q(s.bg, s.ba);
-    msckf::DynMat<T> N(6, 6);  // IMU noise in (δθ, δv) at the end, in the first frame's axes for δv
     for (std::size_t f = 1; f < frames.size(); ++f)
         for (const auto& u : frames[f].imu) {
-            const Vec3<T> w = u.gyro - s.bg, a = u.accel - s.ba;
-            const Mat3<T> E = ld::transpose(SO3::exp(w * u.dt).matrix());
-            const Mat3<T> Ra = q.delta_rotation().matrix() * ld::hat(a);
-            msckf::DynMat<T> F(6, 6);
-            for (std::size_t i = 0; i < 3; ++i) {
-                F(3 + i, 3 + i) = T{1};
-                for (std::size_t j = 0; j < 3; ++j) {
-                    F(i, j) = E(i, j);
-                    F(3 + i, j) = -Ra(i, j) * u.dt;
-                }
-            }
-            N = msckf::mul(msckf::mul(F, N), msckf::transpose(F));
-            for (std::size_t i = 0; i < 3; ++i) {
-                N(i, i) += opt.gyro_noise_density * opt.gyro_noise_density * u.dt;
-                N(3 + i, 3 + i) += opt.accel_noise_density * opt.accel_noise_density * u.dt;
-            }
+            if (!(u.dt > T{0}))
+                continue;  // as the integrator
+            steps[f].push_back({ld::transpose(SO3::exp((u.gyro - s.bg) * u.dt).matrix()),
+                                q.delta_rotation().matrix() * ld::hat(u.accel - s.ba),
+                                u.dt});
             q.integrate(u.gyro, u.accel, u.dt);
         }
     const Mat3<T> R0 = s.R0.matrix();
-    msckf::DynMat<T> J = msckf::DynMat<T>::identity(kDim), G(kDim, 6);
+    // The output rows: the state at the last frame, then the displacement.
+    constexpr std::size_t kOut = kDim + 3;
+    msckf::DynMat<T> J(kOut, kDim);
     {
         const Mat3<T> tt = ld::transpose(q.delta_rotation().matrix());
         const Mat3<T> vt = R0 * ld::hat(q.delta_velocity());
         const Mat3<T> vg = R0 * q.d_velocity_d_gyro_bias(), va = R0 * q.d_velocity_d_accel_bias();
         const Mat3<T>& tg = q.d_rotation_d_gyro_bias();
         for (std::size_t i = 0; i < 3; ++i) {
-            G(i, i) = T{1};
+            J(3 + i, 3 + i) = J(6 + i, 6 + i) = J(9 + i, 9 + i) = T{1};
             for (std::size_t j = 0; j < 3; ++j) {
                 J(i, j) = tt(i, j);
                 J(i, 6 + j) = tg(i, j);
                 J(3 + i, j) = -vt(i, j);
                 J(3 + i, 6 + j) = vg(i, j);
                 J(3 + i, 9 + j) = va(i, j);
-                G(3 + i, 3 + j) = R0(i, j);
+            }
+            // The first frame is the origin, so ∂p_end/∂x is the displacement's.
+            for (std::size_t k = 0; k < kDim; ++k)
+                J(kDim + i, k) = poses.back().J[(3 + i) * kDim + k];
+        }
+    }
+    const auto JS = msckf::mul(J, S0);
+    auto cov = msckf::mul(JS, msckf::transpose(J));
+    // The IMU's noise. One sample's reaches the output along two ways that belong
+    // together: the trajectory it bends up to the last frame, and the start and the
+    // biases that the fit turns to follow the images along that trajectory. So carry
+    // ∂output/∂(δθ, δv, δp) backwards, δv and δp in the first frame's axes, and add
+    // each sample's share where it enters.
+    {
+        const auto B = prob.trajectory_coupling(s, poses, normal, Hi);
+        msckf::DynMat<T> S(kOut, 9);
+        for (std::size_t i = 0; i < 3; ++i) {
+            S(i, i) = T{1};
+            for (std::size_t j = 0; j < 3; ++j)
+                S(3 + i, 3 + j) = S(kDim + i, 6 + j) = R0(i, j);
+        }
+        for (std::size_t f = frames.size(); f-- > 1;) {
+            for (std::size_t i = 0; i < kOut; ++i)
+                for (std::size_t k = 0; k < kDim; ++k)
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        S(i, j) -= JS(i, k) * B[f][k * 6 + j];
+                        for (std::size_t l = 0; l < 3; ++l)
+                            S(i, 6 + j) -= JS(i, k) * B[f][k * 6 + 3 + l] * R0(l, j);
+                    }
+            for (std::size_t m = steps[f].size(); m-- > 0;) {
+                const Step& u = steps[f][m];
+                const T half = u.dt / T{2};
+                const T qg = opt.gyro_noise_density * opt.gyro_noise_density * u.dt;
+                const T qa = opt.accel_noise_density * opt.accel_noise_density * u.dt;
+                msckf::DynMat<T> F(kOut, 3);  // what a change of velocity in this step does
+                for (std::size_t i = 0; i < kOut; ++i)
+                    for (std::size_t j = 0; j < 3; ++j)
+                        F(i, j) = S(i, 3 + j) + half * S(i, 6 + j);
+                for (std::size_t i = 0; i < kOut; ++i)
+                    for (std::size_t k = 0; k < kOut; ++k)
+                        for (std::size_t j = 0; j < 3; ++j)
+                            cov(i, k) += qg * S(i, j) * S(k, j) + qa * F(i, j) * F(k, j);
+                for (std::size_t i = 0; i < kOut; ++i) {
+                    Vec3<T> th{};
+                    for (std::size_t j = 0; j < 3; ++j)
+                        for (std::size_t l = 0; l < 3; ++l)
+                            th[j] += S(i, l) * u.E(l, j) - F(i, l) * u.Ra(l, j) * u.dt;
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        S(i, j) = th[j];
+                        S(i, 3 + j) += S(i, 6 + j) * u.dt;
+                    }
+                }
             }
         }
     }
-    const auto PJ = msckf::mul(msckf::mul(J, S0), msckf::transpose(J));
-    const auto PG = msckf::mul(msckf::mul(G, N), msckf::transpose(G));
     for (std::size_t i = 0; i < kDim; ++i)
         for (std::size_t j = 0; j < kDim; ++j)
-            out.covariance(i, j) = (PJ(i, j) + PJ(j, i) + PG(i, j) + PG(j, i)) / T{2};
+            out.covariance(i, j) = (cov(i, j) + cov(j, i)) / T{2};
 
     out.R_world_imu = poses.back().R;
     out.velocity = poses.back().v;
@@ -647,13 +740,11 @@ template <math::Scalar T>
     out.accel_bias = s.ba;
     out.displacement = poses.back().p - poses.front().p;
     {
-        const auto& Jp = poses.back().J;  // the first frame is the origin, so ∂p_end/∂x is the displacement's
-        msckf::DynMat<T> D(1, kDim);
-        for (std::size_t k = 0; k < kDim; ++k)
-            for (std::size_t i = 0; i < 3; ++i)
-                D(0, k) += out.displacement[i] * Jp[(3 + i) * kDim + k];
         const T d2 = ld::dot(out.displacement, out.displacement);
-        const T var = msckf::mul(msckf::mul(D, S0), msckf::transpose(D))(0, 0);
+        T var = T{0};
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j)
+                var += out.displacement[i] * cov(kDim + i, kDim + j) * out.displacement[j];
         if (d2 > T{0} && var > T{0})
             out.scale_sigma = ld::sqrt_(var) / d2;
     }

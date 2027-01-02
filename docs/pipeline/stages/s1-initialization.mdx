@@ -80,8 +80,22 @@ and refits. Sources: Dong-Si & Mourikis (IROS 2012) and Martinelli (IJCV 2014) f
 the unknown, Forster et al. (TRO 2017) for the preintegrated deltas, Civera et al. (TRO 2008) for
 inverse depth.
 
-The inverse of the fit's 12 × 12 normal matrix is the seed's covariance. It is carried to the last
-frame, where the IMU noise over the window is added, and written into $\mathbf{P}_0$.
+The inverse of the fit's 12 × 12 normal matrix is what the track noise leaves unknown. It is carried to
+the last frame, the IMU's noise is added, and the sum is written into $\mathbf{P}_0$.
+
+The fit takes the IMU as exact, so the IMU's noise acts twice: it bends the trajectory up to the last
+frame, and it misleads the fit, which turns the start and the biases to follow the images along that
+bent trajectory. With $\boldsymbol\eta_f$ the error that the noise makes in the pose of frame $f$ and
+$\mathbf{B}_f$ the derivative of the normal equations' right-hand side in that pose, the solution moves by
+$-\mathbf{A}^{-1} \sum_f \mathbf{B}_f \boldsymbol\eta_f$. Both effects come from the same samples, so the
+code adds them per sample before it squares. Until this was done, the covariance had no IMU noise in
+its bias rows at all:
+
+| NEES over 100 simulated windows, 3 is ideal | Gyro bias, before | now | Accelerometer bias, before | now |
+| :--- | ---: | ---: | ---: | ---: |
+| 1 px of track noise (shipped) | 3.5 | 3.1 | 2.3 | 2.1 |
+| 0.5 px | 4.6 | 3.0 | 3.6 | 2.7 |
+| 0.3 px | 6.8 | 2.8 | 5.7 | 2.9 |
 
 ### When it declines
 
@@ -142,7 +156,7 @@ The two-step path is still there for comparison (`VioConfig::joint_dynamic_init 
 
 **Tests.** `tests/sdk/joint_init.cpp`: exact tracks with a biased IMU give the state back; on the same
 noisy tracks the fit recovers 1.00 of the true speed and the two steps 0.43; the covariance covers the
-error (NEES); slipped tracks are dropped; rest, constant velocity and an undetermined velocity are declined.
+error in tilt, velocity and both biases (NEES); slipped tracks are dropped; rest, constant velocity and an undetermined velocity are declined.
 `tests/sdk/msckf_dynamic_init.cpp` starts the filter in motion at 10, 20 and 67 Hz.
 
 ---

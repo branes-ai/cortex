@@ -302,18 +302,19 @@ public:
         return ekf_update(H, proj.r, r2);
     }
 
-    /// S8: the v = 0 pseudo-measurement in the right-invariant error. The world
-    /// velocity is v = Exp(δθ)·v̂ + ν ≈ v̂ − [v̂]×δθ + ν, so H_θ = −[v̂]×, H_ν = I
-    /// and r = −v̂, σ² per axis. Returns true iff the state was updated.
+    /// S8: the v = 0 pseudo-measurement, posed in the body frame as the base
+    /// filter's is (stages::s8_zero_velocity::apply). With R = Exp(δθ)·R̂ and
+    /// v = Exp(δθ)·v̂ + ν the body velocity is Rᵀv ≈ R̂ᵀ(v̂ + ν): the attitude error
+    /// drops out, so yaw, which is δθ = ẑ in this error, gets no information. Each
+    /// axis has the same variance σ², so the rows may be turned by R̂, which leaves
+    /// H_ν = I and r = −v̂. Posed in the world frame, H_θ = −[v̂]× measured yaw
+    /// whenever v̂ ≠ 0 (#628). Returns true iff the state was updated.
     bool zero_velocity_update(T velocity_sigma) {
         const std::size_t d = dim();
         DynMat<T> H(3, d);
-        const auto vx = math::lie::detail::hat(nav_.X.velocity());
         const Vec3& v = nav_.X.velocity();
         std::vector<T> r(3);
         for (std::size_t i = 0; i < 3; ++i) {
-            for (std::size_t j = 0; j < 3; ++j)
-                H(i, Nav::kTheta + j) = -vx(i, j);
             H(i, Nav::kVel + i) = T{1};
             r[i] = -v[i];
         }

@@ -55,7 +55,7 @@ The numbers come from `scripts/euroc-baseline.json`, which
 
 | Sequence | cortex, whole run | cortex, window | OpenVINS mono | OpenVINS stereo | cortex ÷ OV mono |
 |---|---:|---:|---:|---:|---:|
-| MH_01_easy | 0.140 | 0.105 | 0.096 | 0.072 | 1.1× |
+| MH_01_easy | 0.124 | 0.091 | 0.096 | 0.072 | 0.9× |
 | MH_02_easy | 0.166 | 0.152 | 0.168 | 0.117 | 0.9× |
 | MH_03_medium | 0.148 | 0.135 | 0.147 | 0.096 | 0.9× |
 | MH_04_difficult | 0.135 | 0.140 | 0.147 | 0.127 | 0.9× |
@@ -75,7 +75,7 @@ Over the window:
 
 | Sequence | cortex | OpenVINS mono | OpenVINS stereo |
 |---|---:|---:|---:|
-| MH_01_easy | 0.141 m / 1.28° | 0.137 m / 1.55° | 0.141 m / 1.67° |
+| MH_01_easy | 0.131 m / 1.25° | 0.137 m / 1.55° | 0.141 m / 1.67° |
 | MH_02_easy | 0.183 m / 0.75° | 0.173 m / 1.07° | 0.132 m / 0.86° |
 | MH_03_medium | 0.198 m / 0.94° | 0.178 m / 0.61° | 0.159 m / 0.62° |
 | MH_04_difficult | 0.219 m / 0.59° | 0.206 m / 0.83° | 0.213 m / 0.50° |
@@ -90,14 +90,14 @@ Over the window:
 ## What the baseline says
 
 - **The median is at OpenVINS mono's level:** 0.91× in 4-DoF ATE (it was 2.6×),
-  and 0.91× to 0.99× over 10, 11 and 14 clones, which is its noise. The worst
+  and 0.88× to 0.99× over 10, 11 and 14 clones, which is its noise. The worst
   sequence is V1_02 at 1.2× (1.2× and 1.1× at 10 and 14 clones; at 14 it is MH_04, 1.2×).
 - **MH_02 no longer turns at rest.** Its rotation RPE over the whole run was 3.9° and is
-  0.80° (0.81° and 0.88° at 10 and 14 clones). The cause was the zero-velocity update, not the
+  0.79° (0.69° and 0.89° at 10 and 14 clones). The cause was the zero-velocity update, not the
   moving start ([S8](openvins-parity.mdx#s8-a-rest-that-turned-the-drone)). Its ATE over the
   whole run went from 0.137 to 0.166 m.
 - **Relative motion is level, too.** The
-  translation RPE is 1.03× OpenVINS mono's at the median, and the median rotation RPE
+  translation RPE is 1.02× OpenVINS mono's at the median, and the median rotation RPE
   is 0.97° against 1.07°.
 - [Closing the Gap to OpenVINS](openvins-parity.mdx) says what changed, stage by
   stage. The findings below come from the versions before it and explain how the
@@ -279,7 +279,21 @@ turns that into a pass/fail check that any backend can be run through:
     collapse.
   - Every verdict below is the same at any bound between 0.13 and 0.9.
 
-### Results with the joint start and the body-frame rest update (#628)
+### Results with the IMU noise in the start's biases and the R-IEKF's body-frame rest update (#628)
+
+Both backends pass, and in no run of either does the yaw σ collapse any more.
+
+| Gate condition | MSCKF | R-IEKF |
+|---|---|---|
+| 1. No divergence (66 matched runs) | **pass** | **pass** |
+| 2. Matched beats the wide `R` (median, 1 px / 0.5 px) | **pass:** 0.10× vs 0.21×; 0.07× vs 0.19× | **pass:** 0.29× vs 0.52×; 0.20× vs 0.49× |
+| 3. No yaw collapse (median yaw σ min ÷ anchor ≥ 0.5) | **pass:** 1.000 | **pass:** 1.000 (0.856 before) |
+| Median NIS, matched runs | 1.01 | 1.00 |
+
+- **The R-IEKF keeps its yaw σ:** 0.999 or more of the anchor in each of the 66 matched runs, where
+  it fell to 0.61–0.94. The rest update did it: with that fix alone the median is 1.000 too.
+
+### Results with the joint start and the MSCKF's body-frame rest update (#628)
 
 Both backends pass, for the first time. What changed is in
 [S1](openvins-parity.mdx#s1-a-moving-start-that-said-nearly-still) and
@@ -298,7 +312,7 @@ Both backends pass, for the first time. What changed is in
   the MSCKF and at 0.89–0.94 in the R-IEKF.
 - **The R-IEKF's yaw σ still falls, to 0.61–0.94 of the anchor.** Its own rest update does it: with
   that update off, V1_01, V2_01, V2_02 and MH_01 keep 1.00, but one of their 24 matched runs
-  diverges (MH_01, 0.5 px, seed 3). It needs the body-frame form as well.
+  diverges (MH_01, 0.5 px, seed 3). It got the body-frame form next (above).
 
 ### Results after closing the gap (before #628)
 
@@ -651,7 +665,9 @@ scores 1.36× OpenVINS mono at the median (2.45× before; worst 2.1×, MH_01) wi
 rotation RPE of 1.18°. Before the KLT allowed for brightness it was at 1.25×, the
 MSCKF without S7 at 1.29× and the MSCKF with it at 1.05×: S7 accounts for the
 difference between the two backends, and the R-IEKF gains nothing from the brightness fix.
-#628's start changes none of these numbers (1.36×, worst 2.1×, 1.18°).
+#628's start changes none of these numbers (1.36×, worst 2.1×, 1.18°). Its own body-frame rest
+update (#628) leaves the ATE there and takes the rotation RPE to 1.12°. Over the whole run MH_02's
+goes from 1.95° to 0.73°, as the MSCKF's did.
 
 ### After #609: the tilt–bias seed prior
 
