@@ -56,6 +56,14 @@ generates entries automatically from Conventional Commits on `main`.
   and Phase 3 (VIO). See [`docs/sessions/2026-05-24-phase-1-mvp-complete.md`](docs/sessions/2026-05-24-phase-1-mvp-complete.md).
 - **2026-05-22 — Phase 0 (foundation) complete.** Build system, CI, release
   flow, dev-environment scripts. See [`docs/arch/phase0-foundation/README.md`](docs/arch/phase0-foundation/README.md).
+## [0.86.2](https://github.com/branes-ai/cortex/compare/v0.86.1...v0.86.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **vio:** count the imu noise in a start's biases and stop the r-iekf's rest yaw ([#634](https://github.com/branes-ai/cortex/issues/634)) ([2332bfe](https://github.com/branes-ai/cortex/commit/2332bfe403098fb41427186409aa7706d466c9ca))
+* **vio:** start in motion from a joint fit and stop the rest update from turning ([#632](https://github.com/branes-ai/cortex/issues/632)) ([2bf041e](https://github.com/branes-ai/cortex/commit/2bf041ea779c1c66b60e0484f6f758fdebe10315))
+
 ## [0.86.1](https://github.com/branes-ai/cortex/compare/v0.86.0...v0.86.1) (2026-12-31)
 
 
